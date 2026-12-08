@@ -99,7 +99,9 @@ def load_channels(key):
             else:
                 continue
         out.append({"name": name, "handle": handle, "title_keyword": (r.get("title_keyword") or "").strip(),
-                    "group": (r.get("group") or "").strip()})
+                    "group": (r.get("group") or "").strip(),
+                    "enabled": (r.get("enabled") or "").strip().upper(),
+                    "found_title": cache.get(name, {}).get("found_title", "")})
     if new_cache:
         with open(CHANNEL_IDS_CSV, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, fieldnames=["name", "channel_id", "found_title"])
@@ -244,6 +246,66 @@ def to_sec(ts):
     return sec
 
 
+SCREEN_CSV = "channel_screening.csv"
+SCREEN_SAMPLE = 50
+
+
+def screen(key, channels):
+    """채널별 최근 영상 50개만 훑어 수집 가능성 판정 -> channel_screening.csv (채널당 약 2유닛)"""
+    rows = []
+    for ch in channels:
+        pl = uploads_playlist(key, ch["handle"])
+        if not pl:
+            rows.append({"채널": ch["name"], "판정": "채널없음"})
+            continue
+        kw = re.compile(ch["title_keyword"], re.I) if ch["title_keyword"] else None
+        data = call("playlistItems", key, part="snippet", playlistId=pl, maxResults=SCREEN_SAMPLE)
+        items = [(i["snippet"]["resourceId"]["videoId"], i["snippet"]["title"], i["snippet"]["publishedAt"][:10])
+                 for i in data.get("items", [])]
+        latest = items[0][2] if items else ""
+        items = [t for t in items if kw is None or kw.search(t[1])]
+        det = fetch_details(key, [t[0] for t in items])
+        st, n_songs, parsed, samples = {}, 0, 0, []
+        for vid, title, pub in items:
+            desc, sec = det.get(vid, ("", 0))
+            sl = parse_setlist(desc)
+            kind = classify(title, desc, sec, sl)
+            st[kind] = st.get(kind, 0) + 1
+            if kind == "예배":
+                parsed += bool(sl)
+                got = [s for _, s in sl]
+            elif kind == "앨범":
+                got = [s for _, s in sl]
+            elif kind == "단곡":
+                got = [song_from_title(title, ch["name"])]
+            else:
+                got = []
+            n_songs += len(got)
+            samples += got
+        full = st.get("예배", 0)
+        rate = parsed / full if full else None
+        if n_songs >= 20 and (rate is None or rate >= 0.5):
+            verdict = "적합"
+        elif n_songs >= 5:
+            verdict = "보통"
+        else:
+            verdict = "부적합"
+        rows.append({"채널": ch["name"], "찾은채널명": ch["found_title"], "그룹": ch["group"], "판정": verdict,
+                     "표본영상": len(items), "추출곡수": n_songs, "예배": full,
+                     "예배송리스트추출률": f"{rate:.0%}" if rate is not None else "-",
+                     "단곡": st.get("단곡", 0), "앨범": st.get("앨범", 0), "기타": st.get("기타", 0),
+                     "쇼츠": st.get("쇼츠", 0), "최근업로드": latest,
+                     "곡예시": " / ".join(dict.fromkeys(samples))[:120], "현재수집": ch["enabled"] or "-"})
+        print(f"{ch['name']}: {verdict} (곡 {n_songs}, 예배 {full}, 추출률 {rows[-1]['예배송리스트추출률']})")
+    fields = ["채널", "찾은채널명", "그룹", "판정", "표본영상", "추출곡수", "예배", "예배송리스트추출률",
+              "단곡", "앨범", "기타", "쇼츠", "최근업로드", "곡예시", "현재수집"]
+    with open(SCREEN_CSV, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    print(f"선별 결과 저장: {SCREEN_CSV}")
+
+
 def main():
     key = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("YT_API_KEY")
     if not key:
@@ -252,7 +314,12 @@ def main():
     old_songs = read_csv(SONGS_CSV)
     v_rows, s_rows = [], []
 
-    for ch in load_channels(key):
+    channels = load_channels(key)
+    if "--screen" in sys.argv:
+        return screen(key, channels)
+    for ch in channels:
+        if ch["enabled"] != "Y":
+            continue
         pl = uploads_playlist(key, ch["handle"])
         if not pl:
             print(f"[실패] {ch['name']}: 채널을 찾지 못함 ({ch['handle']})")
@@ -262,7 +329,7 @@ def main():
         targets = []
         for vid, title, pub in iter_uploads(key, pl):
             if vid in done:
-                break
+                continue  # 이미 수집한 영상은 건너뜀 (상한에 걸려 못 받은 옛 영상은 다음 실행에서 이어받음)
             if kw is None or kw.search(title):
                 targets.append((vid, title, pub[:10]))
             if len(targets) >= MAX_NEW_VIDEOS_PER_CHANNEL:

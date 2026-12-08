@@ -1,9 +1,16 @@
 name: 송리스트 수집
 
 on:
-  workflow_dispatch:            # Actions 탭에서 수동 실행
+  workflow_dispatch:            # Actions 탭에서 수동 실행 (폰 가능)
   schedule:
     - cron: "17 18 * * 3"       # 매주 목요일 03:17 (KST)
+  push:                         # 채널 목록·곡명 보정·스크립트가 바뀌면 자동 실행 (Claude가 푸시만으로 실행 가능)
+    branches: [main]
+    paths:
+      - "data/channels.csv"
+      - "data/aliases.csv"
+      - "tools/**"
+      - ".github/workflows/collect.yml"
 
 permissions:
   contents: write
@@ -15,21 +22,35 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 수집 실행
+      - name: 키 확인
+        id: keys
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
         run: |
           if [ -z "$YT_API_KEY" ]; then
-            echo "::warning::저장소 Secrets에 YT_API_KEY가 없습니다. Settings → Secrets and variables → Actions 에서 추가하세요."
-            exit 0
+            echo "::warning::저장소 Secrets에 YT_API_KEY가 없습니다."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
-          mkdir -p data && cd data
-          python ../tools/worship_setlist_collector.py
+      - name: 채널 선별 (전체 채널, 최근 50개 표본)
+        if: steps.keys.outputs.ok == 'true'
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+        working-directory: data
+        run: python ../tools/worship_setlist_collector.py --screen
+      - name: 수집 (enabled=Y 채널만)
+        if: steps.keys.outputs.ok == 'true'
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+        working-directory: data
+        run: python ../tools/worship_setlist_collector.py
       - name: 결과 커밋
         run: |
           git config user.name "github-actions[bot]"
@@ -37,8 +58,9 @@ jobs:
           git add data/*.csv 2>/dev/null || true
           if git diff --cached --quiet; then echo "변경 없음"; exit 0; fi
           git commit -m "송리스트 수집 $(date -u +%F)"
-          git push
+          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
       - name: Supabase에 곡 적재
+        if: steps.keys.outputs.ok == 'true'
         env:
           SUPABASE_URL: https://hltgpfjqdtvmmitococf.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
