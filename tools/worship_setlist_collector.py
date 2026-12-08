@@ -269,7 +269,8 @@ def song_from_title(title, channel_name):
     parts = [p.strip() for p in re.split(r"\s[|ㅣ/]\s|ㅣ|\s[-–—]\s|\s/\s?|\s?/\s", t) if p.strip()]
     junk = re.compile(rf"({CHANNEL_WORDS}|{re.escape(channel_name)}|인도|leader|vocal|보컬|연주|official|\bmv\b|m/v|lyric|가사|"
                       r"audio|\bsub\b|\d{4}|\d+집|세미나|캠프|집회|버전|ver\b)", re.I)
-    cands = [p for p in parts if not junk.search(p)]
+    parts = [re.sub(r"\([^)]*\)", "", p).strip() for p in parts]      # (Official) 등 괄호는 판정 전에 제거
+    cands = [p for p in parts if p and not junk.search(p)]
     han = [p for p in cands if re.search(r"[가-힣]", p)]
     s = (han or cands or [""])[0]
     s = re.sub(r"\([^)]*\)", "", s)
