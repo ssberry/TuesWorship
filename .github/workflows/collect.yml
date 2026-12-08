@@ -53,6 +53,10 @@ jobs:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
         working-directory: data
         run: python ../tools/worship_setlist_collector.py
+      - name: 재파싱 (최신 정제 규칙을 전체 데이터에 적용, API 호출 없음)
+        if: steps.keys.outputs.ok == 'true'
+        working-directory: data
+        run: python ../tools/worship_setlist_collector.py --rebuild
       - name: 결과 커밋
         run: |
           git config user.name "github-actions[bot]"

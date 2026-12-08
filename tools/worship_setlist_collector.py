@@ -45,11 +45,18 @@ SINGLE_MAX_SEC = 15 * 60   # 단곡 최대 길이
 SHORTS_MAX_SEC = 70
 
 NOT_SONG = re.compile(
-    r"^(intro|outro|opening|ending|인트로|아웃트로|오프닝|엔딩|기도|대표기도|말씀|설교|광고|"
-    r"축도|헌금|봉헌|환영|인사|start|시작|예배\s*시작|예배\s*끝|"
-    r"prayer|message|sermon|announcement|benediction|welcome)\b",
+    r"^(intro|outro|opening|ending|인트로|아웃트로|오프닝|엔딩|기도|대표기도|중보기도|통성기도|합심기도|말씀|설교|광고|"
+    r"축도|헌금|봉헌|환영|인사|start|시작|예배\s*시작|예배를\s*시작|예배\s*끝|예배\s*인도|인도|폐회|개회|적용|"
+    r"블레싱|블레싱\s*타임|결단|선포|성경\s*봉독|봉독|교독|사도신경|주기도문|광고|공지|나눔|소그룹|"
+    r"시편\s*\d+\s*편$|prayer|message|sermon|announcement|benediction|welcome|streaming|live\s*stream)",
     re.I,
 )
+JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|http|www\.|@|#|구독|좋아요|알림\s*설정|후원|계좌|"
+                       r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|교회|선교회)$)", re.I)
+NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
+INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
+TAG_PREFIX = re.compile(r"^\s*(?:\[(?:헌금|봉헌|헌금송|축복|축복송|결단|결단송|파송|파송송|특송|입례|입례송|찬양)\]|"
+                        r"(?:헌금송|축복송|결단송|파송송|입례송|특송|축복|헌금)\s*[.:：]\s*)", re.I)
 SETLIST_HEADER = re.compile(r"(송\s*리스트|셋\s*리스트|콘티|곡\s*목록|찬양\s*목록|트랙\s*리스트|set\s*list|song\s*list|track\s*list|songs)", re.I)
 TS_LINE = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—~|.:]?\s*(.+?)\s*$")
 NUM_LINE = re.compile(r"^\s*(?:\d{1,2}[.)]|[-•·▶︎►*])\s*(.+?)\s*$")
@@ -162,53 +169,103 @@ def iso_sec(d):
 
 
 # ───────── 파싱 ─────────
+EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⬀-⯿️]")
+KEY_TAIL = re.compile(r"\s*(?:[|ㅣ/]\s*)?(?:key\s*[:：]?\s*)?\b[A-G](?:#|b|♭|♯)?m?\s*(?:key)?\s*$", re.I)
+
+
 def clean_title(t):
+    t = EMOJI.sub("", t)
     t = re.sub(r"https?://\S+", "", t)
-    t = re.sub(r"\s*[-|/]\s*(인도|Lead|leader|vocal|보컬)\s*.*$", "", t, flags=re.I)
-    return t.strip(" -–—|·")
+    t = TAG_PREFIX.sub("", t)
+    t = re.sub(r"^\s*\d{1,2}\s*[.)_]\s*", "", t)                       # 1. / 03_ 번호
+    t = re.sub(r"\s*[-|/ㅣ]\s*(인도|Lead|leader|vocal|보컬)\b.*$", "", t, flags=re.I)
+    t = re.sub(r"\((?:live|라이브|official[^)]*|mv|lyric[^)]*|feat[^)]*)\)", "", t, flags=re.I)
+    t = re.sub(r"^[\s/]*\d{1,2}\s+(?=[가-힣A-Za-z])", "", t)               # 15 빛으로 / / 02 곡명
+    t = re.sub(r"\s*\*.*$", "", t)                                       # *수록곡 설명
+    t = re.sub(r"\s+_\s+.*$", "", t)                                     # 곡명 _ 외국어 제목
+    t = re.sub(r"\s*/?\s*solo\s*[_:]?.*$", "", t, flags=re.I)
+    t = re.sub(r"\s*\((?:[^)]*?(?:작사|작곡|편곡|title|후렴|수록|예배캠프|버전|ver\b|aux|bass|guitar|drum|piano|keys|inst)[^)]*)\)?\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s+MR$", "", t)
+    t = KEY_TAIL.sub("", t)
+    t = re.split(r"\s+[|ㅣ]\s+|ㅣ", t)[0]                               # 곡명 | 작곡자 -> 곡명
+    t = re.sub(r"\s+-\s+[가-힣]{2,4}$", "", t)                           # 곡명 - 홍길동
+    return t.strip(" -–—|·:：/\"'")
 
 
-def parse_setlist(desc):
+def is_song(t):
+    if not t or len(t) < 2 or len(t) > 60:
+        return False
+    if not re.search(r"[가-힣A-Za-z]", t):
+        return False
+    if JUNK_LINE.search(t) or NOT_SONG.match(t):
+        return False
+    if re.match(r"^\[[^\]]*\]$", t) or NON_SONG_TAG.match(t):              # [말씀], [광고] 홍길동
+        return False
+    return True
+
+
+def split_medley(t):
+    parts = [p.strip() for p in re.split(r"\s+\+\s+|\s*\+\s*(?=[가-힣])|(?<=[가-힣])\s/\s(?=[가-힣])", t) if p.strip()]
+    return parts if len(parts) > 1 else [t]
+
+
+def songs_from_line(raw, channel_names=()):
+    out = []
+    for p in split_medley(clean_title(raw)):
+        p = clean_title(p)
+        if is_song(p) and p not in channel_names:
+            out.append(p)
+    return out
+
+
+def parse_setlist(desc, channel_names=()):
     lines = desc.splitlines()
     ts = []
     for ln in lines:
         m = TS_LINE.match(ln)
         if m:
-            title = clean_title(m.group(2))
-            if title and not NOT_SONG.match(title):
-                ts.append((m.group(1), title))
+            for s in songs_from_line(m.group(2), channel_names):
+                ts.append((m.group(1), s))
     if len(ts) >= 2:
         return ts
     for i, ln in enumerate(lines):
-        if SETLIST_HEADER.search(ln):
+        if SETLIST_HEADER.search(ln) and len(ln) < 40:
             songs = []
             for nxt in lines[i + 1:]:
                 if not nxt.strip():
                     if songs:
                         break
                     continue
-                m = NUM_LINE.match(nxt)
-                title = clean_title(m.group(1) if m else nxt)
-                if len(title) > 60 or "http" in nxt:
+                if "http" in nxt or len(nxt) > 80:
                     break
-                if title and not NOT_SONG.match(title):
-                    songs.append(("", title))
-            if songs:
+                m = NUM_LINE.match(nxt)
+                for s in songs_from_line(m.group(1) if m else nxt, channel_names):
+                    songs.append(("", s))
+            if len(songs) >= 2:
                 return songs
     return []
 
 
+CHANNEL_WORDS = r"(마커스\s*워십|markers|피아\s*워십|f\.?i\.?a|화요모임|예수전도단|ywam|어노인팅|anointing|live\s*worship|워십|worship)"
+
+
 def song_from_title(title, channel_name):
-    """단곡 영상 제목에서 곡명만 추출. 예) '[화요모임] 주 품에 (Still) | 홍길동 인도 | 예수전도단' -> '주 품에 (Still)'"""
-    t = re.sub(r"[\[【<〈].*?[\]】>〉]", " ", title)                 # [화요모임] 같은 머리말
-    t = re.sub(r"#\S+", " ", t)                                     # 해시태그
-    parts = [p.strip() for p in re.split(r"\s[|ㅣ/]\s|\s[-–—]\s", t) if p.strip()]
-    junk = re.compile(rf"(인도|leader|lead|vocal|보컬|live|라이브|official|mv|m/v|lyric|가사|audio|"
-                      rf"worship|워십|예배|화요모임|목요예배|{re.escape(channel_name)}|\d{{4}}[.\-/]\d{{1,2}})", re.I)
-    cands = [p for p in parts if not junk.search(p)] or parts[:1]
-    s = cands[0] if cands else title
-    s = re.sub(r"\((live|라이브|official.*?|mv|lyric.*?)\)", "", s, flags=re.I)
-    return s.strip(" -–—|·\"'")
+    """단곡 영상 제목에서 곡명만 추출"""
+    if "?" in title:
+        return ""
+    t = EMOJI.sub("", title)
+    t = re.sub(r"[\[【<〈].*?[\]】>〉]", " ", t)
+    t = re.sub(r"#\S+", " ", t)
+    t = re.sub(r"^\s*\d{1,2}\s*[._]\s*", "", t)
+    parts = [p.strip() for p in re.split(r"\s[|ㅣ/]\s|ㅣ|\s[-–—]\s|\s/\s?|\s?/\s", t) if p.strip()]
+    junk = re.compile(rf"({CHANNEL_WORDS}|{re.escape(channel_name)}|인도|leader|vocal|보컬|연주|official|\bmv\b|m/v|lyric|가사|"
+                      r"audio|\bsub\b|\d{4}|\d+집|세미나|캠프|집회|버전|ver\b)", re.I)
+    cands = [p for p in parts if not junk.search(p)]
+    han = [p for p in cands if re.search(r"[가-힣]", p)]
+    s = (han or cands or [""])[0]
+    s = re.sub(r"\([^)]*\)", "", s)
+    s = clean_title(s)
+    return s if is_song(s) else ""
 
 
 def norm(s):
@@ -229,12 +286,77 @@ def classify(title, desc, sec, setlist):
         return "예배"
     if NON_WORSHIP_HINT.search(title):
         return "기타"
+    if INSTRUMENT.search(title) and sec <= SINGLE_MAX_SEC:
+        return "연주"
     if sec <= SINGLE_MAX_SEC:
         return "단곡"
     return "기타"
 
 
 # ───────── 저장 ─────────
+def extract(title, desc, sec, channel_name):
+    """(유형, [(타임스탬프, 곡명)])"""
+    names = (channel_name,)
+    setlist = parse_setlist(desc, names)
+    kind = classify(title, desc, sec, setlist)
+    if kind in ("예배", "앨범"):
+        songs = setlist
+    elif kind in ("단곡", "연주"):
+        t = song_from_title(title, channel_name)
+        songs = [("", t)] if t else []
+    else:
+        songs = []
+    return kind, songs
+
+
+def mark_counted(ch_songs, history):
+    """집계포함 판정. history: 같은 채널의 기존 곡 행 포함"""
+    worship = [(date.fromisoformat(r["날짜"]), r["정규화"]) for r in history if r["유형"] == "예배"]
+    for r in ch_songs:
+        if r["유형"] == "예배":
+            r["집계포함"] = "Y"
+        elif r["유형"] == "단곡":
+            d = date.fromisoformat(r["날짜"])
+            dup = any(k == r["정규화"] and abs((d - wd).days) <= SAME_WORSHIP_DAYS for wd, k in worship)
+            r["집계포함"] = "N(예배영상 중복)" if dup else "Y"
+        elif r["유형"] == "연주":
+            r["집계포함"] = "N(연주영상)"
+        else:
+            r["집계포함"] = "N(앨범)"
+
+
+def song_row(pub, ch, kind, n, t, s, vid, title):
+    return {"날짜": pub, "채널": ch, "유형": kind, "순서": n, "곡명": s, "정규화": norm(s), "집계포함": "",
+            "타임스탬프": t, "URL": f"https://youtu.be/{vid}" + (f"?t={to_sec(t)}" if t else ""), "영상제목": title}
+
+
+def rebuild():
+    """API 호출 없이 setlist_videos.csv 의 설명란으로 setlist_songs.csv 를 다시 만듦 (정제 규칙 바꾼 뒤 사용)"""
+    videos = read_csv(VIDEOS_CSV)
+    by_ch = {}
+    for v in videos:
+        sec = int(float(v.get("길이(분)") or 0) * 60)
+        kind, songs = extract(v["제목"], v["설명란"], sec, v["채널"])
+        v["유형"], v["곡수"] = kind, len(songs)
+        rows = [song_row(v["날짜"], v["채널"], kind, n, t, s, v["영상ID"], v["제목"]) for n, (t, s) in enumerate(songs, 1)]
+        by_ch.setdefault(v["채널"], []).extend(rows)
+    out = []
+    for ch, rows in by_ch.items():
+        mark_counted(rows, rows)
+        out += rows
+    if videos:
+        with open(VIDEOS_CSV, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=list(videos[0].keys()))
+            w.writeheader()
+            w.writerows(videos)
+    with open(SONGS_CSV, "w", newline="", encoding="utf-8-sig") as f:
+        fields = ["날짜", "채널", "유형", "순서", "곡명", "정규화", "집계포함", "타임스탬프", "URL", "영상제목"]
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(out)
+    print(f"재파싱 완료: 영상 {len(videos)}개 -> 곡 {len(out)}행, 고유 {len({r['정규화'] for r in out})}곡")
+
+
 def read_csv(path):
     if not os.path.exists(path):
         return []
@@ -284,18 +406,11 @@ def screen(key, channels):
         st, n_songs, parsed, samples = {}, 0, 0, []
         for vid, title, pub in items:
             desc, sec = det.get(vid, ("", 0))
-            sl = parse_setlist(desc)
-            kind = classify(title, desc, sec, sl)
+            kind, sl = extract(title, desc, sec, ch["name"])
             st[kind] = st.get(kind, 0) + 1
             if kind == "예배":
                 parsed += bool(sl)
-                got = [s for _, s in sl]
-            elif kind == "앨범":
-                got = [s for _, s in sl]
-            elif kind == "단곡":
-                got = [song_from_title(title, ch["name"])]
-            else:
-                got = []
+            got = [x for _, x in sl]
             n_songs += len(got)
             samples += got
         full = st.get("예배", 0)
@@ -323,6 +438,8 @@ def screen(key, channels):
 
 
 def main():
+    if "--rebuild" in sys.argv:
+        return rebuild()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     key = (args[0] if args else os.environ.get("YT_API_KEY") or "").strip().strip('"\'')
     if not key:
@@ -357,37 +474,13 @@ def main():
         stats, ch_songs = {}, []
         for vid, title, pub in targets:
             desc, sec = details.get(vid, ("", 0))
-            setlist = parse_setlist(desc)
-            kind = classify(title, desc, sec, setlist)
+            kind, songs = extract(title, desc, sec, ch["name"])
             stats[kind] = stats.get(kind, 0) + 1
-
-            if kind in ("예배", "앨범"):
-                songs = setlist
-            elif kind == "단곡":
-                songs = [("", song_from_title(title, ch["name"]))]
-            else:
-                songs = []
-
             v_rows.append({"날짜": pub, "채널": ch["name"], "유형": kind, "제목": title, "길이(분)": round(sec / 60, 1),
                            "곡수": len(songs), "영상ID": vid, "URL": f"https://youtu.be/{vid}", "설명란": desc})
             for n, (t, s) in enumerate(songs, 1):
-                ch_songs.append({"날짜": pub, "채널": ch["name"], "유형": kind, "순서": n, "곡명": s, "정규화": norm(s),
-                                 "집계포함": "", "타임스탬프": t,
-                                 "URL": f"https://youtu.be/{vid}" + (f"?t={to_sec(t)}" if t else ""),
-                                 "영상제목": title})
-
-        # 집계 포함 여부 판정
-        worship = [(date.fromisoformat(r["날짜"]), r["정규화"]) for r in old_songs + ch_songs
-                   if r["채널"] == ch["name"] and r["유형"] == "예배"]
-        for r in ch_songs:
-            if r["유형"] == "예배":
-                r["집계포함"] = "Y"
-            elif r["유형"] == "단곡":
-                d = date.fromisoformat(r["날짜"])
-                dup = any(k == r["정규화"] and abs((d - wd).days) <= SAME_WORSHIP_DAYS for wd, k in worship)
-                r["집계포함"] = "N(예배영상 중복)" if dup else "Y"
-            else:
-                r["집계포함"] = "N(앨범)"
+                ch_songs.append(song_row(pub, ch["name"], kind, n, t, s, vid, title))
+        mark_counted(ch_songs, [r for r in old_songs if r["채널"] == ch["name"]] + ch_songs)
         s_rows += ch_songs
 
         summary = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda x: -x[1])) or "새 영상 없음"

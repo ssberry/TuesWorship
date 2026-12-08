@@ -6,7 +6,7 @@ data/setlist_songs.csv -> Supabase ws_songs 적재 (GitHub Actions에서 실행)
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범
 - data/aliases.csv (선택): 정규화키,합칠정규화키  -> 표기가 다른 같은 곡을 수동으로 합침
-- 삭제는 하지 않음 (곡을 지우면 그 곡의 응답도 같이 지워지므로). 추가·갱신만.
+- 동기화: 이번 목록에 없는 곡은 '응답이 하나도 없을 때만' 삭제 (응답이 달린 곡은 절대 지우지 않음)
 
 환경변수: SUPABASE_URL, SUPABASE_SECRET_KEY
 """
@@ -56,11 +56,48 @@ def build():
     return out
 
 
-def upsert(url, key, payload):
-    headers = {"apikey": key, "Content-Type": "application/json",
-               "Prefer": "resolution=merge-duplicates,return=minimal"}
+def _headers(key, extra=None):
+    h = {"apikey": key, "Content-Type": "application/json"}
     if key.startswith("eyJ"):      # 구형 service_role JWT
-        headers["Authorization"] = "Bearer " + key
+        h["Authorization"] = "Bearer " + key
+    h.update(extra or {})
+    return h
+
+
+def rest(url, key, method, path, body=None, extra=None):
+    req = urllib.request.Request(url.rstrip("/") + "/rest/v1/" + path, method=method, headers=_headers(key, extra),
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            txt = r.read().decode()
+            return json.loads(txt) if txt else None
+    except urllib.error.HTTPError as e:
+        sys.exit(f"[DB 오류 {e.code} {method} {path[:40]}] {e.read().decode('utf-8', 'ignore')[:400]}")
+
+
+def fetch_all(url, key, path):
+    out, start = [], 0
+    while True:
+        page = rest(url, key, "GET", path, extra={"Range-Unit": "items", "Range": f"{start}-{start + 999}"})
+        out += page or []
+        if not page or len(page) < 1000:
+            return out
+        start += 1000
+
+
+def prune(url, key, keep_titles):
+    existing = fetch_all(url, key, "ws_songs?select=id,title")
+    answered = {r["song_id"] for r in fetch_all(url, key, "ws_responses?select=song_id")}
+    drop = [r["id"] for r in existing if r["title"] not in keep_titles and r["id"] not in answered]
+    for i in range(0, len(drop), 200):
+        ids = ",".join(map(str, drop[i:i + 200]))
+        rest(url, key, "DELETE", f"ws_songs?id=in.({ids})", extra={"Prefer": "return=minimal"})
+    kept_old = sum(1 for r in existing if r["title"] not in keep_titles and r["id"] in answered)
+    return len(drop), kept_old
+
+
+def upsert(url, key, payload):
+    headers = _headers(key, {"Prefer": "resolution=merge-duplicates,return=minimal"})
     for i in range(0, len(payload), 500):
         req = urllib.request.Request(url.rstrip("/") + "/rest/v1/ws_songs?on_conflict=title",
                                      data=json.dumps(payload[i:i + 500]).encode(), headers=headers, method="POST")
@@ -80,8 +117,10 @@ def main():
         return
     songs = build()
     upsert(url, key, songs)
+    dropped, kept = prune(url, key, {x["title"] for x in songs})
+    print(f"::notice title=곡 정리::목록에서 빠진 곡 {dropped}개 삭제, 응답이 있어 남긴 곡 {kept}개")
     top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:10])
-    print(f"적재 완료: {len(songs)}곡 / 상위 10: {top}")
+    print(f"::notice title=곡 적재::{len(songs)}곡 / 상위 10: {top}")
 
 
 if __name__ == "__main__":
