@@ -52,7 +52,10 @@ NOT_SONG = re.compile(
     re.I,
 )
 JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|http|www\.|@|#|구독|좋아요|알림\s*설정|후원|계좌|"
-                       r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|교회|선교회)$)", re.I)
+                       r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|교회|선교회)$|"
+                       r"^(vocal|composed|arranged|lyrics|written|produced|mixed|mastered|recorded|directed|worship\s*leader)\b|"
+                       r"(니다|세요|해요|어요|에요|습니다|하자|봅시다)[.!~]*$|[.!?]{2,}|직캠|송\s*스토리|story|파송식|간증|메세지|"
+                       r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind)", re.I)
 NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
 INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
 TAG_PREFIX = re.compile(r"^\s*(?:\[(?:헌금|봉헌|헌금송|축복|축복송|결단|결단송|파송|파송송|특송|입례|입례송|찬양)\]|"
@@ -186,6 +189,11 @@ def clean_title(t):
     t = re.sub(r"\s*/?\s*solo\s*[_:]?.*$", "", t, flags=re.I)
     t = re.sub(r"\s*\((?:[^)]*?(?:작사|작곡|편곡|title|후렴|수록|예배캠프|버전|ver\b|aux|bass|guitar|drum|piano|keys|inst)[^)]*)\)?\s*$", "", t, flags=re.I)
     t = re.sub(r"\s+MR$", "", t)
+    t = re.sub(r"\s*[\[(]?\d{1,2}:\d{2}(?::\d{2})?\s*~?\s*[\])]?", " ", t)      # 곡명 (26:50) / 06:55 / (10:56~)
+    t = re.sub(r"[,\s]*worship\s*leader[.:]?.*$", "", t, flags=re.I)
+    t = re.sub(r"\s*숨겨진\s*악기와\s*음색", "", t)
+    t = re.sub(r"\s*\((?:reprise|rock\s*version|acoustic[^)]*|psalm[^)]*|[^)]*:\d+[^)]*)\)\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s{2,}", " ", t)
     t = KEY_TAIL.sub("", t)
     t = re.split(r"\s+[|ㅣ]\s+|ㅣ", t)[0]                               # 곡명 | 작곡자 -> 곡명
     t = re.sub(r"\s+-\s+[가-힣]{2,4}$", "", t)                           # 곡명 - 홍길동
@@ -205,7 +213,7 @@ def is_song(t):
 
 
 def split_medley(t):
-    parts = [p.strip() for p in re.split(r"\s+\+\s+|\s*\+\s*(?=[가-힣])|(?<=[가-힣])\s/\s(?=[가-힣])", t) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s+\+\s+|\s*\+\s*(?=[가-힣])|(?<=[가-힣])\s/\s(?=[가-힣])|\s+&\s+", t) if p.strip()]
     return parts if len(parts) > 1 else [t]
 
 
