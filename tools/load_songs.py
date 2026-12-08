@@ -2,7 +2,7 @@
 data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실행)
 
 - 같은 곡 판정: 수집기의 '정규화' 키 + data/aliases.csv (정규화키,합칠정규화키)
-- 표시 곡명: 그 곡에서 가장 많이 쓰인 표기
+- 표시 곡명: data/titles.csv 에 지정한 제목, 없으면 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범 > 연주
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
@@ -25,6 +25,7 @@ from worship_setlist_collector import norm  # noqa: E402
 
 SONGS = "data/setlist_songs.csv"
 ALIASES = "data/aliases.csv"
+TITLES = "data/titles.csv"
 LINK_RANK = {"단곡": 0, "예배": 1, "앨범": 2, "연주": 3}
 
 
@@ -37,6 +38,14 @@ def load_aliases():
     def root(k, depth=0):
         return root(a[k], depth + 1) if k in a and a[k] != k and depth < 10 else k
     return {k: root(k) for k in a}
+
+
+def load_titles():
+    """data/titles.csv: 곡 키,표시 제목 (사람이 정한 표준 제목)"""
+    if not os.path.exists(TITLES):
+        return {}
+    with open(TITLES, encoding="utf-8-sig") as f:
+        return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
 
 
 def build(alias=None):
@@ -59,9 +68,10 @@ def build(alias=None):
         cand = (LINK_RANK.get(r["유형"], 9), age, r["URL"])          # 낮은 순위, 최신 날짜 우선
         if s["link"] is None or cand < s["link"]:
             s["link"] = cand
+    fixed = load_titles()
     for k, s in songs.items():
         c = s["own"] or s["all"]
-        s["title"], s["key"] = sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
+        s["title"], s["key"] = fixed.get(k) or sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
     out, seen = [], set()
     for i, s in enumerate(sorted(songs.values(), key=lambda s: (-s["count"], s["title"])), 1):
         if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지

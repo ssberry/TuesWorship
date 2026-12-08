@@ -9,6 +9,7 @@ on:
     paths:
       - "data/channels.csv"
       - "data/aliases.csv"
+      - "data/titles.csv"
       - "tools/**"
       - ".github/workflows/collect.yml"
 
