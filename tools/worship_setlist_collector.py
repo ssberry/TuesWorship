@@ -108,7 +108,8 @@ def load_channels(key):
             if name in cache:
                 handle = cache[name]["channel_id"]
             elif (r.get("query") or "").strip():
-                res = call("search", key, part="snippet", type="channel", q=r["query"], maxResults=1).get("items", [])
+                res = call("search", key, part="snippet", type="channel", q=r["query"], maxResults=5).get("items", [])
+                res = [x for x in res if not x["snippet"]["title"].endswith("- Topic")]   # 자동 생성 음원 채널 제외
                 if not res:
                     print(f"[실패] {name}: 검색 결과 없음 ({r['query']})")
                     continue
