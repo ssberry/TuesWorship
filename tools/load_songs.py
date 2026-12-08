@@ -5,6 +5,7 @@ data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실�
 - 표시 곡명: data/titles.csv 에 지정한 제목, 없으면 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범 > 연주
+- 채널 단계 (channels.csv enabled): Y = 기본 곡, 2 = 추가 곡(sort_order 100000 이상, 기본 곡을 다 한 사람에게만 보임)
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
   · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
   · 목록에서 빠진 곡은 응답이 하나도 없을 때만 삭제
@@ -49,20 +50,28 @@ def load_titles():
         return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
 
 
-def enabled_channels():
+STAGE2_BASE = 100000      # sort_order 가 이 값 이상이면 '추가 곡' (기본 곡을 모두 답한 사람에게만 보임)
+
+
+def channel_stages():
+    """channels.csv 의 enabled: Y = 기본(1단계), 2 = 추가(2단계), 그 외 = 목록에서 제외"""
     if not os.path.exists(CHANNELS):
-        return set()
+        return {}
     with open(CHANNELS, encoding="utf-8-sig") as f:
-        return {r["name"].strip() for r in csv.DictReader(f) if (r.get("enabled") or "").strip().upper() == "Y"}
+        m = {r["name"].strip(): (r.get("enabled") or "").strip().upper() for r in csv.DictReader(f)}
+    return {n: (1 if v == "Y" else 2) for n, v in m.items() if v in ("Y", "2")}
 
 
 def build(alias=None):
     alias = load_aliases() if alias is None else alias
     with open(SONGS, encoding="utf-8-sig") as f:
         rows = [r for r in csv.DictReader(f) if r.get("정규화")]
-    on = enabled_channels()
-    if on:      # 수집을 끈 채널의 행만 뺀다. 원본은 그대로라 다른 채널에도 있는 곡은 그 채널 기록으로 남는다
-        rows = [r for r in rows if r["채널"] in on]
+    stage_of = channel_stages()
+    if stage_of:    # 목록에서 뺀 채널의 행만 제외. 원본은 그대로라 다른 채널에도 있는 곡은 그 채널 기록으로 남는다
+        rows = [r for r in rows if r["채널"] in stage_of]
+    keys1 = {alias.get(r["정규화"], r["정규화"]) for r in rows if stage_of.get(r["채널"], 1) == 1}
+    # 기본 곡은 기본 채널 기록만으로 횟수·표기·링크를 정한다. 추가 채널에만 있는 곡이 추가 곡이 된다.
+    rows = [r for r in rows if stage_of.get(r["채널"], 1) == 1 or alias.get(r["정규화"], r["정규화"]) not in keys1]
     songs = {}
     for r in rows:
         k = alias.get(r["정규화"], r["정규화"])
@@ -84,12 +93,17 @@ def build(alias=None):
         c = s["own"] or s["all"]
         s["title"], s["key"] = fixed.get(k) or sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
     out, seen = [], set()
-    for i, s in enumerate(sorted(songs.values(), key=lambda s: (-s["count"], s["title"])), 1):
+    order = sorted(songs.values(), key=lambda s: (s["key"] not in keys1, -s["count"], s["title"]))
+    n1 = 0
+    for s in order:
         if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지
             continue
         seen.add(s["title"])
+        stage2 = s["key"] not in keys1
+        n1 += not stage2
         out.append({"key": s["key"], "title": s["title"], "play_count": s["count"],
-                    "youtube_url": s["link"][2] if s["link"] else None, "sort_order": i})
+                    "youtube_url": s["link"][2] if s["link"] else None,
+                    "sort_order": (STAGE2_BASE + len(out) - n1 + 1) if stage2 else n1})
     return out
 
 
@@ -216,7 +230,8 @@ def main():
     songs = build(alias)
     stat = sync(Db(url, key), songs, alias)
     top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:10])
-    print(f"::notice title=곡 적재::{len(songs)}곡 / 상위 10: {top}")
+    n2 = sum(1 for x in songs if x["sort_order"] >= STAGE2_BASE)
+    print(f"::notice title=곡 적재::기본 {len(songs) - n2}곡 + 추가 {n2}곡 / 상위 10: {top}")
     print("::notice title=곡 정리::" + ", ".join(f"{k} {v}" for k, v in stat.items()))
 
 

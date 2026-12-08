@@ -481,7 +481,7 @@ def screen(key, channels):
 
 def _screen_rows(key, channels, rows, only_new):
     for ch in channels:
-        if only_new and ch["enabled"] in ("Y", "N"):
+        if only_new and ch["enabled"] in ("Y", "2", "N"):
             continue
         pl = uploads_playlist(key, ch["handle"])
         if not pl:
@@ -594,7 +594,7 @@ def main():
     pending = {r["name"] for r in read_csv(BACKFILL_CSV)}   # 상한에 걸려 옛 영상을 아직 못 받은 채널
 
     for ch in channels:
-        if ch["enabled"] != "Y":
+        if ch["enabled"] not in ("Y", "2"):          # Y = 기본 곡, 2 = 기본 곡을 다 한 사람에게만 여는 추가 곡
             continue
         try:
             got = collect_channel(key, ch, done, old_songs, latest, pending)

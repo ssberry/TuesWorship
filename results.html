@@ -169,12 +169,15 @@ async function fetchAll(build) {
 }
 
 async function load() {
-  const [res, cnt] = await Promise.all([
+  const [res, cnt, ex] = await Promise.all([
     fetchAll(() => sb.rpc("ws_public_results").order("title")),
     sb.rpc("ws_respondent_count"),
+    fetchAll(() => sb.from("ws_songs").select("title").gte("sort_order", 100000).order("id")),
   ]);
   if (res.error) { $("sub").textContent = "결과를 불러오지 못했습니다."; return; }
-  rows = res.data.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.play_count - a.play_count);
+  // 추가 곡(찬양팀 곡을 다 한 사람에게만 열리는 곡)은 응답이 생기기 전까지 결과에서 숨긴다
+  const extra = new Set((ex.data || []).map(r => r.title));
+  rows = res.data.filter(r => r.responses > 0 || !extra.has(r.title)).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.play_count - a.play_count);
   const judged = rows.filter(r => tierOf(r) !== null).length;
   $("sub").textContent = `응답자 ${cnt.data ?? 0}명 · 전체 ${rows.length}곡 중 ${judged}곡 판정 · 개인별 응답은 공개하지 않습니다.`;
   draw();

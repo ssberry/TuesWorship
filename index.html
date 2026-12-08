@@ -198,10 +198,17 @@ async function enter() {
 
 function show(which) { $("start").hidden = which !== "start"; $("main").hidden = which !== "main"; }
 
+// 곡은 두 묶음: 기본 곡(찬양팀)과 추가 곡. 추가 곡은 기본 곡에 모두 답한 사람에게만 보인다.
+const STAGE2 = 100000;
+const isExtra = s => s.sort_order >= STAGE2;
+const coreDone = () => songs.every(s => isExtra(s) || answers.has(s.id));
+
 function visible() {
   const q = $("q").value.trim().toLowerCase();
+  const open = coreDone();
   return songs.filter(s => {
     const has = answers.has(s.id);
+    if (isExtra(s) && !open && !has) return false;
     if (filter === "todo" && has) return false;
     if (filter === "done" && !has) return false;
     return !q || s.title.toLowerCase().includes(q);
@@ -209,9 +216,13 @@ function visible() {
 }
 
 function progress() {
-  const n = songs.length, d = songs.filter(s => answers.has(s.id)).length;
+  const core = songs.filter(s => !isExtra(s)), extra = songs.filter(isExtra);
+  const open = coreDone() && extra.length > 0;
+  const pool = open ? extra : core;                    // 기본 곡을 마치기 전에는 찬양팀 곡 수만 보여 준다
+  const n = pool.length, d = pool.filter(s => answers.has(s.id)).length;
   $("progbar").style.width = n ? (100 * d / n) + "%" : "0";
-  $("progtxt").textContent = `${d} / ${n}곡 (${n ? Math.round(100 * d / n) : 0}%)`;
+  $("progtxt").textContent = (open ? `찬양팀 ${core.length}곡 완료 · 추가 곡 ` : "") +
+    `${d} / ${n}곡 (${n ? Math.round(100 * d / n) : 0}%)`;
 }
 
 // 유튜브 주소에서 영상 ID와 시작 초를 꺼낸다 (youtu.be/ID?t=초, youtube.com/watch?v=ID)
@@ -305,6 +316,7 @@ function render(reset) {
 }
 
 async function choose(id, level, el) {
+  const wasOpen = coreDone();
   const prev = answers.has(id) ? answers.get(id) : null;
   const next = prev === level ? null : level;           // 같은 버튼 다시 누르면 취소
   next === null ? answers.delete(id) : answers.set(id, next);
@@ -320,6 +332,11 @@ async function choose(id, level, el) {
   }
   $("savestate").textContent = pending ? "저장 중…" : (error ? "저장 실패" : "저장됨");
   progress();
+  if (coreDone() !== wasOpen && songs.some(isExtra)) {   // 마지막 기본 곡에 답했거나, 답을 취소해 다시 잠긴 경우
+    if (!wasOpen) toast("찬양팀 곡을 모두 마쳤습니다. 추가 곡이 열렸어요.");
+    setTimeout(() => render(true), 400);
+    return;
+  }
   // '안 한 곡' 탭에서는 답한 카드를 잠시 후 목록에서 내림
   if (!error && filter === "todo" && next !== null) {
     setTimeout(() => {
@@ -362,13 +379,14 @@ async function loadTeams() {
     const txt = await (await fetch("data/channels.csv", { cache: "no-cache" })).text();
     const rows = txt.trim().split(/\r?\n/).map(l => l.split(","));
     const h = rows.shift(), ni = h.indexOf("name"), gi = h.indexOf("group"), ei = h.indexOf("enabled");
-    const on = rows.filter(r => (r[ei] || "").trim().toUpperCase() === "Y");
+    const st = r => (r[ei] || "").trim().toUpperCase();
+    const on = rows.filter(r => st(r) === "Y" || st(r) === "2");
     if (!on.length) throw new Error("empty");
     const groups = {};
-    on.forEach(r => (groups[r[gi] || "기타"] = groups[r[gi] || "기타"] || []).push(r[ni]));
+    on.forEach(r => { const g = st(r) === "2" ? "추가" : (r[gi] || "기타"); (groups[g] = groups[g] || []).push(r[ni]); });
     box.textContent = "";
-    const label = { "워십": "워십팀", "교회": "교회" };
-    Object.keys(groups).forEach(g => {
+    const label = { "워십": "찬양팀", "교회": "교회", "추가": "추가 · 찬양팀 곡을 모두 마치면 열림" };
+    Object.keys(groups).sort((a, b) => (a === "추가") - (b === "추가")).forEach(g => {
       const t = document.createElement("div"); t.className = "grp-t"; t.textContent = `${label[g] || g} (${groups[g].length})`;
       const c = document.createElement("div"); c.className = "chips";
       groups[g].forEach(n => { const s = document.createElement("span"); s.textContent = n; c.appendChild(s); });
