@@ -33,14 +33,12 @@ import urllib.request
 from datetime import date
 
 # ───────── 설정 ─────────
-# title_keyword: 제목에 이 단어가 있는 영상만 (빈 문자열 = 전체). 정규식 가능.
-#   단곡/앨범까지 받으려면 키워드를 비우거나 넓게 잡을 것.
-CHANNELS = [
-    {"name": "예수전도단 화요모임", "handle": "@ywamworshipkorea", "title_keyword": ""},
-    {"name": "마커스워십",         "handle": "@MarkersWorship",   "title_keyword": ""},
-    {"name": "어노인팅",           "handle": "@anointingworship", "title_keyword": ""},
-    {"name": "피아워십",           "handle": "@FIAWORSHIP",       "title_keyword": ""},
-]
+# 채널 목록은 channels.csv (실행 폴더 = data/) 에서 읽음. 컬럼:
+#   name, handle(@핸들 또는 UC채널ID), query(핸들 모를 때 검색어), title_keyword(정규식, 빈칸=전체), group
+# query 로 찾은 채널 ID는 channel_ids.csv 에 저장해 다음부터 재사용 (검색은 1회 100유닛이라 캐시).
+CHANNELS_CSV = "channels.csv"
+CHANNEL_IDS_CSV = "channel_ids.csv"
+MAX_NEW_VIDEOS_PER_CHANNEL = 3000   # 한 번 실행에 채널당 최대 처리 영상 수 (할당량 보호)
 SAME_WORSHIP_DAYS = 7      # 단곡이 이 기간 안의 예배 영상과 겹치면 같은 예배로 봄
 FULL_MIN_SEC = 25 * 60     # 타임스탬프 없어도 이 길이 이상이면 예배 영상
 SINGLE_MAX_SEC = 15 * 60   # 단곡 최대 길이
@@ -73,6 +71,41 @@ def call(endpoint, key, **params):
             return json.load(r)
     except urllib.error.HTTPError as e:
         sys.exit(f"[API 오류 {e.code}] {e.read().decode('utf-8', 'ignore')[:500]}")
+
+
+def load_channels(key):
+    """channels.csv 읽기 + query 채널은 검색으로 ID 확정 (결과 캐시)"""
+    if not os.path.exists(CHANNELS_CSV):
+        sys.exit(f"{CHANNELS_CSV} 가 없습니다")
+    cache = {r["name"]: r for r in read_csv(CHANNEL_IDS_CSV)}
+    out, new_cache = [], False
+    for r in read_csv(CHANNELS_CSV):
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        handle = (r.get("handle") or "").strip()
+        if not handle:
+            if name in cache:
+                handle = cache[name]["channel_id"]
+            elif (r.get("query") or "").strip():
+                res = call("search", key, part="snippet", type="channel", q=r["query"], maxResults=1).get("items", [])
+                if not res:
+                    print(f"[실패] {name}: 검색 결과 없음 ({r['query']})")
+                    continue
+                handle = res[0]["snippet"]["channelId"]
+                cache[name] = {"name": name, "channel_id": handle, "found_title": res[0]["snippet"]["title"]}
+                new_cache = True
+                print(f"[검색] {name} -> {res[0]['snippet']['title']} ({handle})")
+            else:
+                continue
+        out.append({"name": name, "handle": handle, "title_keyword": (r.get("title_keyword") or "").strip(),
+                    "group": (r.get("group") or "").strip()})
+    if new_cache:
+        with open(CHANNEL_IDS_CSV, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=["name", "channel_id", "found_title"])
+            w.writeheader()
+            w.writerows(cache.values())
+    return out
 
 
 def uploads_playlist(key, handle):
@@ -219,10 +252,7 @@ def main():
     old_songs = read_csv(SONGS_CSV)
     v_rows, s_rows = [], []
 
-    for ch in CHANNELS:
-        if "입력" in ch["handle"]:
-            print(f"[건너뜀] {ch['name']}: 핸들 미입력")
-            continue
+    for ch in load_channels(key):
         pl = uploads_playlist(key, ch["handle"])
         if not pl:
             print(f"[실패] {ch['name']}: 채널을 찾지 못함 ({ch['handle']})")
@@ -235,6 +265,9 @@ def main():
                 break
             if kw is None or kw.search(title):
                 targets.append((vid, title, pub[:10]))
+            if len(targets) >= MAX_NEW_VIDEOS_PER_CHANNEL:
+                break
+        targets.reverse()   # 오래된 것부터 처리 -> 단곡/예배 중복 판정이 자연스럽고, 중단돼도 다음 실행이 이어받음
         details = fetch_details(key, [t[0] for t in targets])
 
         stats, ch_songs = {}, []
