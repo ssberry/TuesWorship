@@ -70,7 +70,14 @@ def call(endpoint, key, **params):
         with urllib.request.urlopen(url, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        sys.exit(f"[API 오류 {e.code}] {e.read().decode('utf-8', 'ignore')[:500]}")
+        body = e.read().decode('utf-8', 'ignore')
+        try:
+            err = json.loads(body)["error"]
+            msg = f"{err.get('message')} / reason={','.join(x.get('reason', '') for x in err.get('errors', []))}"
+        except Exception:
+            msg = body[:300]
+        print(f"::error title=YouTube API {e.code} ({endpoint})::{msg}")
+        sys.exit(1)
 
 
 def load_channels(key):
