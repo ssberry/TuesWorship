@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main               # 항상 최신 main (앞선 실행이 커밋한 데이터 포함)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -41,12 +43,18 @@ jobs:
             # 키 값은 출력하지 않고 형식만 점검 (길이, AIza 시작 여부, 공백 포함 여부)
             python3 -c "import os;k=os.environ['YT_API_KEY'];s=k.strip();print(f'::notice title=YT_API_KEY 형식::길이 {len(k)} (공백제거 {len(s)}), AIza로 시작 {s.startswith(\"AIza\")}, 공백/줄바꿈 포함 {k!=s or \" \" in k}')"
           fi
-      - name: 채널 선별 (전체 채널, 최근 50개 표본)
+      - name: 채널 선별 (최근 50개 표본)
         if: steps.keys.outputs.ok == 'true'
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
         working-directory: data
-        run: python ../tools/worship_setlist_collector.py --screen
+        # 매주 자동 실행·수동 실행은 전체 채널, 푸시로 도는 실행은 아직 판정 안 한 채널만 (할당량 절약)
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            python ../tools/worship_setlist_collector.py --screen-new
+          else
+            python ../tools/worship_setlist_collector.py --screen
+          fi
       - name: 수집 (enabled=Y 채널만)
         if: steps.keys.outputs.ok == 'true'
         env:
@@ -64,7 +72,7 @@ jobs:
           git add data/*.csv 2>/dev/null || true
           if git diff --cached --quiet; then echo "변경 없음"; exit 0; fi
           git commit -m "송리스트 수집 $(date -u +%F)"
-          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
+          git push || { git pull --rebase -q && git push; }
       - name: Supabase에 곡 적재
         if: steps.keys.outputs.ok == 'true'
         env:

@@ -30,7 +30,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 
 # ───────── 설정 ─────────
 # 채널 목록은 channels.csv (실행 폴더 = data/) 에서 읽음. 컬럼:
@@ -52,7 +52,7 @@ NOT_SONG = re.compile(
     re.I,
 )
 JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|http|www\.|@|#|구독|좋아요|알림\s*설정|후원|계좌|"
-                       r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|교회|선교회)$|"
+                       r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|찬양단|찬양대|성가대|중창단|교회|선교회)$|실황|콘서트|preview|째\s*날|"
                        r"^(vocal|composed|arranged|lyrics|written|produced|mixed|mastered|recorded|directed|worship\s*leader)\b|"
                        r"(니다|세요|해요|어요|에요|습니다|하자|봅시다)[.!~]*$|[.!?]{2,}|직캠|송\s*스토리|story|파송식|간증|메세지|"
                        r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind)", re.I)
@@ -65,7 +65,8 @@ TS_LINE = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—~|
 NUM_LINE = re.compile(r"^\s*(?:\d{1,2}[.)]|[-•·▶︎►*])\s*(.+?)\s*$")
 ALBUM_HINT = re.compile(r"(official\s*(audio|video|mv|lyric)|lyric\s*video|가사\s*영상|\bM/?V\b|앨범|album|\bEP\b|"
                         r"싱글|single\s*release|음원|provided to youtube)", re.I)
-NON_WORSHIP_HINT = re.compile(r"(설교|말씀|간증|인터뷰|interview|광고|예고|teaser|trailer|비하인드|behind|공지|vlog|브이로그)", re.I)
+NON_WORSHIP_HINT = re.compile(r"(설교|\[말씀\]|말씀\s*[|:ㅣ]|간증|인터뷰|interview|\[광고\]|예고|teaser|trailer|비하인드|behind|공지|vlog|브이로그)", re.I)
+MEDLEY_HINT = re.compile(r"(메들리|medley|모음|playlist|플레이리스트|연속\s*듣기|전곡|full\s*album|full\s*ver)", re.I)
 
 VIDEOS_CSV = "setlist_videos.csv"
 SONGS_CSV = "setlist_songs.csv"
@@ -73,6 +74,10 @@ API = "https://www.googleapis.com/youtube/v3/"
 
 
 # ───────── API ─────────
+class QuotaExceeded(Exception):
+    pass
+
+
 def call(endpoint, key, soft=False, **params):
     params["key"] = key
     url = API + endpoint + "?" + urllib.parse.urlencode(params)
@@ -86,6 +91,8 @@ def call(endpoint, key, soft=False, **params):
             msg = f"{err.get('message')} / reason={','.join(x.get('reason', '') for x in err.get('errors', []))}"
         except Exception:
             msg = body[:300]
+        if e.code == 403 and re.search(r"quotaExceeded|dailyLimitExceeded|rateLimitExceeded", msg):
+            raise QuotaExceeded(msg)
         if soft and e.code in (403, 404):
             print(f"::warning title=YouTube API {e.code} ({endpoint})::{msg}")
             return None
@@ -104,6 +111,15 @@ def load_channels(key):
         if not name:
             continue
         handle = (r.get("handle") or "").strip()
+        if handle and (r.get("query") or "").strip() and name not in cache:
+            # 핸들이 추정값일 수 있는 채널: 먼저 핸들로 확인(1유닛), 틀리면 검색(100유닛)
+            if uploads_playlist(key, handle):
+                cache[name] = {"name": name, "channel_id": handle, "found_title": "(핸들 확인됨)"}
+                new_cache = True
+            else:
+                handle = ""
+        elif name in cache and (r.get("query") or "").strip():
+            handle = cache[name]["channel_id"]
         if not handle:
             if name in cache:
                 handle = cache[name]["channel_id"]
@@ -198,6 +214,7 @@ def clean_title(t):
     t = KEY_TAIL.sub("", t)
     t = re.split(r"\s+[|ㅣ]\s+|ㅣ", t)[0]                               # 곡명 | 작곡자 -> 곡명
     t = re.sub(r"\s+-\s+[가-힣]{2,4}$", "", t)                           # 곡명 - 홍길동
+    t = re.sub(r"\s*-\s*[가-힣 ]*(찬양단|찬양대|성가대|중창단)\s*$", "", t)   # 곡명-쉐키나찬양단
     return t.strip(" -–—|·:：/\"'")
 
 
@@ -214,7 +231,7 @@ def is_song(t):
 
 
 def split_medley(t):
-    parts = [p.strip() for p in re.split(r"\s+\+\s+|\s*\+\s*(?=[가-힣])|(?<=[가-힣])\s/\s(?=[가-힣])|\s+&\s+", t) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s+\+\s+|\s*\+\s*(?=[가-힣])|(?<=[가-힣])\s/\s(?=[가-힣])|\s+&\s+|(?<=[가-힣)])\s*/\s*(?=[가-힣\d])", t) if p.strip()]
     return parts if len(parts) > 1 else [t]
 
 
@@ -286,40 +303,46 @@ def norm(s):
     return re.sub(r"[^0-9a-z가-힣]", "", s.lower())
 
 
-def classify(title, desc, sec, setlist):
-    if 0 < sec <= SHORTS_MAX_SEC:
-        return "쇼츠"
-    album = bool(ALBUM_HINT.search(title) or "℗" in desc or "provided to youtube" in desc.lower())
-    if album:
-        return "앨범"
-    if len(setlist) >= 2 or sec >= FULL_MIN_SEC:
-        return "예배"
-    if NON_WORSHIP_HINT.search(title):
-        return "기타"
-    if INSTRUMENT.search(title) and sec <= SINGLE_MAX_SEC:
-        return "연주"
-    if sec <= SINGLE_MAX_SEC:
-        return "단곡"
-    return "기타"
+# ───────── 영상 1개 -> (유형, 곡 목록) ─────────
+def title_songs(title, channel_name):
+    t = song_from_title(title, channel_name)
+    if not t:
+        return []
+    return [p for p in (clean_title(x) for x in split_medley(t)) if is_song(p)]
 
 
-# ───────── 저장 ─────────
 def extract(title, desc, sec, channel_name):
-    """(유형, [(타임스탬프, 곡명)])"""
-    names = (channel_name,)
-    setlist = parse_setlist(desc, names)
-    kind = classify(title, desc, sec, setlist)
-    if kind == "앨범" and not setlist and sec <= SINGLE_MAX_SEC:
-        t = song_from_title(title, channel_name)          # 앨범 트랙 하나짜리 영상: 제목에서 곡명
-        songs = [("", t)] if t else []
-    elif kind in ("예배", "앨범"):
-        songs = setlist
-    elif kind in ("단곡", "연주"):
-        t = song_from_title(title, channel_name)
-        songs = [("", t)] if t else []
-    else:
-        songs = []
-    return kind, songs
+    """(유형, [(타임스탬프, 곡명)])
+
+    영상 길이로 어느 쪽을 믿을지 정한다.
+      15분 이하  : 제목 우선 (곡 하나짜리 영상). 제목에서 못 뽑을 때만 설명란.
+                   -> 앨범 트랙 영상 설명란에 앨범 전체 목록이 붙어 있어도 그 영상의 곡만 잡힘
+      15분 초과  : 설명란 우선 (예배 영상). 제목은 '화요모임 12/1' 같은 회차명이라 곡명이 아님.
+    유형(단곡/앨범/연주)은 추출 방법이 아니라 꼬리표로만 쓴다.
+    """
+    if 0 < sec <= SHORTS_MAX_SEC:
+        return "쇼츠", []
+    album = bool(ALBUM_HINT.search(title) or "℗" in desc or "provided to youtube" in desc.lower())
+    short = 0 < sec <= SINGLE_MAX_SEC
+    non_worship = bool(NON_WORSHIP_HINT.search(title))
+
+    if short and not MEDLEY_HINT.search(title):
+        if non_worship:
+            return "기타", []
+        songs = title_songs(title, channel_name)
+        if songs:
+            kind = "연주" if INSTRUMENT.search(title) else "앨범" if album else "단곡"
+            return kind, [("", x) for x in songs]
+
+    setlist = parse_setlist(desc, (channel_name,))
+    if len(setlist) >= 2:
+        return ("앨범" if album else "예배"), setlist
+    if sec >= FULL_MIN_SEC:
+        return "예배", []
+    if short or non_worship or sec == 0:
+        return "기타", []
+    songs = title_songs(title, channel_name)            # 15~25분, 송리스트 없음
+    return ("단곡", [("", x) for x in songs]) if songs else ("기타", [])
 
 
 def mark_counted(ch_songs, history):
@@ -400,7 +423,28 @@ SCREEN_SAMPLE = 50
 def screen(key, channels):
     """채널별 최근 영상 50개만 훑어 수집 가능성 판정 -> channel_screening.csv (채널당 약 2유닛)"""
     rows = []
+    only_new = "--screen-new" in sys.argv
+    try:
+        _screen_rows(key, channels, rows, only_new)
+    except QuotaExceeded as e:
+        print(f"::warning title=YouTube 할당량 소진::선별을 중단했습니다. 한국 시간 17시에 초기화됩니다. ({e})")
+    prev = {r["채널"]: r for r in read_csv(SCREEN_CSV)}
+    prev.update({r["채널"]: r for r in rows})
+    order = [c["name"] for c in channels]
+    rows = [prev[n] for n in order if n in prev]
+    fields = ["채널", "찾은채널명", "그룹", "판정", "표본영상", "추출곡수", "예배", "예배송리스트추출률",
+              "단곡", "앨범", "기타", "쇼츠", "최근업로드", "곡예시", "현재수집"]
+    with open(SCREEN_CSV, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    print(f"선별 결과 저장: {SCREEN_CSV}")
+
+
+def _screen_rows(key, channels, rows, only_new):
     for ch in channels:
+        if only_new and ch["enabled"] in ("Y", "N"):
+            continue
         pl = uploads_playlist(key, ch["handle"])
         if not pl:
             rows.append({"채널": ch["name"], "판정": "채널없음"})
@@ -441,13 +485,49 @@ def screen(key, channels):
                      "쇼츠": st.get("쇼츠", 0), "최근업로드": latest,
                      "곡예시": " / ".join(dict.fromkeys(samples))[:120], "현재수집": ch["enabled"] or "-"})
         print(f"{ch['name']}: {verdict} (곡 {n_songs}, 예배 {full}, 추출률 {rows[-1]['예배송리스트추출률']})")
-    fields = ["채널", "찾은채널명", "그룹", "판정", "표본영상", "추출곡수", "예배", "예배송리스트추출률",
-              "단곡", "앨범", "기타", "쇼츠", "최근업로드", "곡예시", "현재수집"]
-    with open(SCREEN_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
-    print(f"선별 결과 저장: {SCREEN_CSV}")
+
+BACKFILL_CSV = "backfill_pending.csv"
+STOP_AFTER_DAYS = 30        # 이미 수집한 최신 날짜보다 이만큼 오래된 영상이 나오면 그 채널은 그만 훑음 (할당량 절약)
+
+
+def collect_channel(key, ch, done, old_songs, latest, pending):
+    pl = uploads_playlist(key, ch["handle"])
+    if not pl:
+        print(f"::warning title=채널 없음::{ch['name']} ({ch['handle']})")
+        return None
+    kw = re.compile(ch["title_keyword"], re.I) if ch["title_keyword"] else None
+    stop_before = ""
+    if ch["name"] in latest and ch["name"] not in pending:
+        stop_before = (date.fromisoformat(latest[ch["name"]]) - timedelta(days=STOP_AFTER_DAYS)).isoformat()
+
+    targets, capped = [], False
+    for vid, title, pub in iter_uploads(key, pl):
+        if stop_before and pub[:10] < stop_before:
+            break                                   # 여기부터는 예전에 이미 훑은 구간
+        if vid in done:
+            continue
+        if kw is None or kw.search(title):
+            targets.append((vid, title, pub[:10]))
+        if len(targets) >= MAX_NEW_VIDEOS_PER_CHANNEL:
+            capped = True
+            break
+    (pending.add if capped else pending.discard)(ch["name"])
+    targets.reverse()
+    details = fetch_details(key, [t[0] for t in targets])
+
+    stats, v_rows, ch_songs = {}, [], []
+    for vid, title, pub in targets:
+        desc, sec = details.get(vid, ("", 0))
+        kind, songs = extract(title, desc, sec, ch["name"])
+        stats[kind] = stats.get(kind, 0) + 1
+        v_rows.append({"날짜": pub, "채널": ch["name"], "유형": kind, "제목": title, "길이(분)": round(sec / 60, 1),
+                       "곡수": len(songs), "영상ID": vid, "URL": f"https://youtu.be/{vid}", "설명란": desc})
+        for n, (t, s) in enumerate(songs, 1):
+            ch_songs.append(song_row(pub, ch["name"], kind, n, t, s, vid, title))
+    mark_counted(ch_songs, [r for r in old_songs if r["채널"] == ch["name"]] + ch_songs)
+    summary = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda x: -x[1])) or "새 영상 없음"
+    print(f"{ch['name']}: {summary}" + (" (상한 도달, 다음 실행에서 이어받음)" if capped else ""))
+    return v_rows, ch_songs
 
 
 def main():
@@ -461,47 +541,34 @@ def main():
     old_songs = read_csv(SONGS_CSV)
     v_rows, s_rows = [], []
 
-    channels = load_channels(key)
-    if "--screen" in sys.argv:
+    try:
+        channels = load_channels(key)
+    except QuotaExceeded as e:
+        print(f"::warning title=YouTube 할당량 소진::채널 확인 단계에서 중단. 한국 시간 17시에 초기화됩니다. ({e})")
+        return
+    if "--screen" in sys.argv or "--screen-new" in sys.argv:
         return screen(key, channels)
+
+    latest = {}                                   # 채널별 이미 수집한 가장 최근 날짜
+    for r in read_csv(VIDEOS_CSV):
+        if r["날짜"] > latest.get(r["채널"], ""):
+            latest[r["채널"]] = r["날짜"]
+    pending = {r["name"] for r in read_csv(BACKFILL_CSV)}   # 상한에 걸려 옛 영상을 아직 못 받은 채널
+
     for ch in channels:
         if ch["enabled"] != "Y":
             continue
-        pl = uploads_playlist(key, ch["handle"])
-        if not pl:
-            print(f"[실패] {ch['name']}: 채널을 찾지 못함 ({ch['handle']})")
-            continue
-        kw = re.compile(ch["title_keyword"], re.I) if ch["title_keyword"] else None
+        try:
+            got = collect_channel(key, ch, done, old_songs, latest, pending)
+        except QuotaExceeded as e:
+            print(f"::warning title=YouTube 할당량 소진::{ch['name']} 에서 중단. 나머지는 다음 실행에서 이어받습니다. ({e})")
+            break
+        if got:
+            v_rows += got[0]
+            s_rows += got[1]
 
-        targets = []
-        for vid, title, pub in iter_uploads(key, pl):
-            if vid in done:
-                continue  # 이미 수집한 영상은 건너뜀 (상한에 걸려 못 받은 옛 영상은 다음 실행에서 이어받음)
-            if kw is None or kw.search(title):
-                targets.append((vid, title, pub[:10]))
-            if len(targets) >= MAX_NEW_VIDEOS_PER_CHANNEL:
-                break
-        targets.reverse()   # 오래된 것부터 처리 -> 단곡/예배 중복 판정이 자연스럽고, 중단돼도 다음 실행이 이어받음
-        details = fetch_details(key, [t[0] for t in targets])
-
-        stats, ch_songs = {}, []
-        for vid, title, pub in targets:
-            desc, sec = details.get(vid, ("", 0))
-            kind, songs = extract(title, desc, sec, ch["name"])
-            stats[kind] = stats.get(kind, 0) + 1
-            v_rows.append({"날짜": pub, "채널": ch["name"], "유형": kind, "제목": title, "길이(분)": round(sec / 60, 1),
-                           "곡수": len(songs), "영상ID": vid, "URL": f"https://youtu.be/{vid}", "설명란": desc})
-            for n, (t, s) in enumerate(songs, 1):
-                ch_songs.append(song_row(pub, ch["name"], kind, n, t, s, vid, title))
-        mark_counted(ch_songs, [r for r in old_songs if r["채널"] == ch["name"]] + ch_songs)
-        s_rows += ch_songs
-
-        summary = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda x: -x[1])) or "새 영상 없음"
-        full = stats.get("예배", 0)
-        parsed = sum(1 for r in v_rows if r["채널"] == ch["name"] and r["유형"] == "예배" and r["곡수"])
-        rate = f", 예배 영상 송리스트 추출 {parsed}/{full}" if full else ""
-        print(f"{ch['name']}: {summary}{rate}")
-
+    with open(BACKFILL_CSV, "w", newline="", encoding="utf-8-sig") as f:
+        f.write("name\n" + "".join(n + "\n" for n in sorted(pending)))
     if v_rows:
         append_csv(VIDEOS_CSV, v_rows, list(v_rows[0].keys()))
     if s_rows:
