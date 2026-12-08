@@ -1,4 +1,5 @@
-*.csv
 *.xlsx
 .env
 __pycache__/
+*.csv
+!data/*.csv

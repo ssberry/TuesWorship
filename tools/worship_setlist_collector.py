@@ -36,10 +36,10 @@ from datetime import date
 # title_keyword: 제목에 이 단어가 있는 영상만 (빈 문자열 = 전체). 정규식 가능.
 #   단곡/앨범까지 받으려면 키워드를 비우거나 넓게 잡을 것.
 CHANNELS = [
-    {"name": "예수전도단 화요모임", "handle": "@채널핸들입력", "title_keyword": ""},
-    {"name": "마커스워십",         "handle": "@채널핸들입력", "title_keyword": ""},
-    {"name": "어노인팅",           "handle": "@채널핸들입력", "title_keyword": ""},
-    {"name": "피아워십",           "handle": "@채널핸들입력", "title_keyword": ""},
+    {"name": "예수전도단 화요모임", "handle": "@ywamworshipkorea", "title_keyword": ""},
+    {"name": "마커스워십",         "handle": "@MarkersWorship",   "title_keyword": ""},
+    {"name": "어노인팅",           "handle": "@anointingworship", "title_keyword": ""},
+    {"name": "피아워십",           "handle": "@FIAWORSHIP",       "title_keyword": ""},
 ]
 SAME_WORSHIP_DAYS = 7      # 단곡이 이 기간 안의 예배 영상과 겹치면 같은 예배로 봄
 FULL_MIN_SEC = 25 * 60     # 타임스탬프 없어도 이 길이 이상이면 예배 영상
