@@ -55,11 +55,14 @@ JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|htt
                        r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|찬양단|찬양대|성가대|중창단|교회|선교회)$|실황|콘서트|preview|째\s*날|"
                        r"^(vocal|composed|arranged|lyrics|written|produced|mixed|mastered|recorded|directed|worship\s*leader)\b|"
                        r"(니다|세요|해요|어요|에요|습니다|하자|봅시다)[.!~]*$|[.!?]{2,}|직캠|송\s*스토리|story|파송식|간증|메세지|"
-                       r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind)", re.I)
+                       r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind|"
+                       r"recap|\bsession\b|설명회|teaser|아웃리치|묵상|오픈\s*예배|부흥회|세미나|강의|\bvol\.?\s*\d|\.co\.kr|\.com\b|"
+                       r"^(후렴|코러스|찬송가|입례|verse|chorus|bridge|eng|kor|welove.*)$|^[가-힣]{2,4}\s*(사|곡|작사|작곡|사곡)$|"
+                       r"식사|세션|쉬는\s*시간|등록|접수|interview|conference|번역|컨퍼런스)", re.I)
 NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
 INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
-TAG_PREFIX = re.compile(r"^\s*(?:\[(?:헌금|봉헌|헌금송|축복|축복송|결단|결단송|파송|파송송|특송|입례|입례송|찬양)\]|"
-                        r"(?:헌금송|축복송|결단송|파송송|입례송|특송|축복|헌금)\s*[.:：]\s*)", re.I)
+TAG_WORDS = r"(?:헌금|봉헌|축복|결단|파송|특송|입례|찬양|응답|초청|경배|송영|폐회|개회)"
+TAG_PREFIX = re.compile(r"^\s*(?:\[" + TAG_WORDS + r"[^\]]{0,6}\]|" + TAG_WORDS + r"[^\s.:：)]{0,6}\s*[.:：)]\s*)", re.I)
 SETLIST_HEADER = re.compile(r"(송\s*리스트|셋\s*리스트|콘티|곡\s*목록|찬양\s*목록|트랙\s*리스트|set\s*list|song\s*list|track\s*list|songs)", re.I)
 TS_LINE = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—~|.:]?\s*(.+?)\s*$")
 NUM_LINE = re.compile(r"^\s*(?:\d{1,2}[.)]|[-•·▶︎►*])\s*(.+?)\s*$")
@@ -195,8 +198,14 @@ KEY_TAIL = re.compile(r"\s*(?:[|ㅣ/]\s*)?(?:key\s*[:：]?\s*)?\b[A-G](?:#|b|♭
 
 def clean_title(t):
     t = EMOJI.sub("", t)
+    t = re.sub(r"[\u0000-\u001f\u200b-\u200f\u2028\u2029\ufeff]", " ", t)    # 보이지 않는 제어 문자
     t = re.sub(r"https?://\S+", "", t)
+    t = re.sub(r"^[\s+,]+", "", t)                                       # + 곡명 / , 곡명
+    t = re.sub(r"^찬양\s*[\"“]", "", t)
     t = TAG_PREFIX.sub("", t)
+    t = re.sub(r"^\s*(?:track|tr)\s*\.?\s*\d+\s*[_.\-]*\s*", "", t, flags=re.I)  # Track05_곡명
+    t = re.sub(r"^\s*[O0-9]{1,3}-\d+\.?\s+", "", t)                      # 9-3 곡명 / 5-4. 곡명
+    t = re.sub(r"^\s*(?:O\d|\d{3})\s+(?=[가-힣A-Za-z])", "", t)           # 001 곡명 / O3 곡명
     t = re.sub(r"^\s*\d{1,2}\s*[.)_]\s*", "", t)                       # 1. / 03_ 번호
     t = re.sub(r"\s*[-|/ㅣ]\s*(인도|Lead|leader|vocal|보컬)\b.*$", "", t, flags=re.I)
     t = re.sub(r"\((?:live|라이브|official[^)]*|mv|lyric[^)]*|feat[^)]*)\)", "", t, flags=re.I)
@@ -206,6 +215,10 @@ def clean_title(t):
     t = re.sub(r"\s*/?\s*solo\s*[_:]?.*$", "", t, flags=re.I)
     t = re.sub(r"\s*\((?:[^)]*?(?:작사|작곡|편곡|title|후렴|수록|예배캠프|버전|ver\b|aux|bass|guitar|drum|piano|keys|inst)[^)]*)\)?\s*$", "", t, flags=re.I)
     t = re.sub(r"\s+MR$", "", t)
+    t = re.sub(r"\s*['’]?\s*(live\s*clip|instrument\s*tutorial|new\s*편곡|새노래\s*배우기.*)\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s*-\s*(남디의\s*반주영상|어노인팅\s*\d+집.*|[^-]*\d+집\s*수록.*|[^-]*\d+집)\s*$", "", t)
+    t = re.sub(r"\s*/\s*(rap|feat|vocal|solo)[_.:\s].*$", "", t, flags=re.I)
+    t = re.sub(r"\s*\([^)]*$", "", t)                                   # 닫히지 않은 괄호 꼬리: 곡명 (어노인팅 5집
     t = re.sub(r"\s*[\[(]?\d{1,2}:\d{2}(?::\d{2})?\s*~?\s*[\])]?", " ", t)      # 곡명 (26:50) / 06:55 / (10:56~)
     t = re.sub(r"[,\s]*worship\s*leader[.:]?.*$", "", t, flags=re.I)
     t = re.sub(r"\s*숨겨진\s*악기와\s*음색", "", t)
@@ -297,9 +310,14 @@ def song_from_title(title, channel_name):
 
 def norm(s):
     """곡 비교용 키: 괄호 제거, 한글이 있으면 영문 병기 제거, 공백/기호 제거"""
-    s = re.sub(r"[\(\[].*?[\)\]]", "", s)
+    outer = re.sub(r"[\(\[].*?[\)\]]", "", s)
+    if not re.search(r"[가-힣]", outer):
+        inner = " ".join(re.findall(r"[\(\[]([^\)\]]*[가-힣][^\)\]]*)[\)\]]", s))
+        if inner:
+            outer = inner                         # THIS IS AMAZING GRACE(놀라우신 은혜) -> 놀라우신 은혜
+    s = outer
     if re.search(r"[가-힣]", s):
-        s = re.sub(r"[A-Za-z][A-Za-z'’ ,.!?&-]*", "", s)
+        s = re.sub(r"(?:\d[\d,.:]*\s*)?[A-Za-z][A-Za-z'’ ,.!?&-]*(?:\d[\d,.:]*)?", "", s)   # 영문 병기와 거기 붙은 숫자
     return re.sub(r"[^0-9a-z가-힣]", "", s.lower())
 
 
@@ -366,13 +384,33 @@ def song_row(pub, ch, kind, n, t, s, vid, title):
             "타임스탬프": t, "URL": f"https://youtu.be/{vid}" + (f"?t={to_sec(t)}" if t else ""), "영상제목": title}
 
 
+SOFT_SEP = re.compile(r"\s*,\s+|_|\s*/\s*")
+
+
+def soft_split(s, known):
+    """쉼표·밑줄·슬래시로 이어 붙인 메들리 분리. 곡명 자체에 쉼표가 있는 경우가 있어,
+    나눈 조각이 전부 '다른 영상에서 단독으로 2번 이상 나온 곡'일 때만 나눈다."""
+    parts = [clean_title(p) for p in SOFT_SEP.split(s) if p.strip()]
+    if len(parts) > 1 and all(is_song(p) and known.get(norm(p), 0) >= 2 for p in parts):
+        return parts
+    return [s]
+
+
 def rebuild():
     """API 호출 없이 setlist_videos.csv 의 설명란으로 setlist_songs.csv 를 다시 만듦 (정제 규칙 바꾼 뒤 사용)"""
     videos = read_csv(VIDEOS_CSV)
     by_ch = {}
+    parsed = []
     for v in videos:
         sec = int(float(v.get("길이(분)") or 0) * 60)
-        kind, songs = extract(v["제목"], v["설명란"], sec, v["채널"])
+        parsed.append(extract(v["제목"], v["설명란"], sec, v["채널"]))
+    known = {}                                     # 구분자 없는 곡명만으로 센 등장 횟수
+    for _, songs in parsed:
+        for _, s in songs:
+            if not SOFT_SEP.search(s):
+                known[norm(s)] = known.get(norm(s), 0) + 1
+    for v, (kind, songs) in zip(videos, parsed):
+        songs = [(t, p) for t, s in songs for p in soft_split(s, known)]
         v["유형"], v["곡수"] = kind, len(songs)
         rows = [song_row(v["날짜"], v["채널"], kind, n, t, s, v["영상ID"], v["제목"]) for n, (t, s) in enumerate(songs, 1)]
         by_ch.setdefault(v["채널"], []).extend(rows)

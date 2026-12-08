@@ -24,16 +24,31 @@
 
   header.bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:12px 0 8px;
                border-bottom:1px solid var(--line); }
-  .who { display:flex; justify-content:space-between; font-size:14px; color:var(--mute); }
+  .who { display:flex; justify-content:space-between; font-size:13px; color:var(--mute); margin-top:4px; }
   .who a { color:var(--acc); text-decoration:none; }
   .prog { height:8px; background:var(--line); border-radius:4px; margin:8px 0 4px; overflow:hidden; }
   .prog > div { height:100%; background:var(--g2); width:0; transition:width .3s; }
   .progtxt { font-size:13px; color:var(--mute); display:flex; justify-content:space-between; }
-  .tabs { display:flex; gap:6px; margin-top:10px; }
+  .toprow { display:flex; gap:6px; align-items:stretch; }
+  .tabs { display:flex; gap:6px; flex:1; }
+  .icon { flex:none; width:40px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line);
+          background:#fff; border-radius:8px; color:var(--ink); font-size:16px; padding:0; }
+  .icon.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .sheet { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.4); display:flex; align-items:flex-end; justify-content:center; }
+  .sheet[hidden] { display:none; }
+  .sheetbox { background:var(--card); width:100%; max-width:640px; max-height:80vh; overflow:auto;
+              border-radius:14px 14px 0 0; padding:16px; }
+  .sheethead { display:flex; justify-content:space-between; align-items:center; font-size:16px; }
+  .sheethead .icon { height:36px; }
+  .sheetsub { color:var(--mute); font-size:13px; line-height:1.5; margin:8px 0 12px; }
+  .grp-t { font-size:13px; color:var(--mute); margin:12px 0 6px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chips span { border:1px solid var(--line); border-radius:14px; padding:4px 10px; font-size:14px; }
   .tabs button { flex:1; padding:8px 0; font-size:14px; border:1px solid var(--line);
                  background:#fff; border-radius:8px; color:var(--ink); }
   .tabs button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
   #q { margin-top:8px; }
+  #q[hidden] { display:none; }
 
   .song { background:var(--card); border:1px solid var(--line); border-radius:10px;
           padding:12px; margin-top:10px; }
@@ -82,16 +97,32 @@
   <!-- 응답 화면 -->
   <section id="main" hidden>
     <header class="bar">
-      <div class="who"><span id="me"></span><a href="#" id="logout">다른 사람으로</a></div>
+      <div class="toprow">
+        <div class="tabs">
+          <button data-f="todo" class="on">안 한 곡</button>
+          <button data-f="done">한 곡</button>
+          <button data-f="all">전체</button>
+        </div>
+        <button class="icon" id="searchbtn" aria-label="곡 검색" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+        </button>
+        <button class="icon" id="helpbtn" aria-label="수집 대상 찬양팀">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.9 2.3c-.9.5-1.4 1.1-1.4 2.1"/><path d="M12 17.2v.1"/></svg>
+        </button>
+      </div>
+      <input id="q" type="search" placeholder="곡 제목 검색" hidden>
       <div class="prog"><div id="progbar"></div></div>
       <div class="progtxt"><span id="progtxt"></span><span id="savestate">저장됨</span></div>
-      <div class="tabs">
-        <button data-f="todo" class="on">안 한 곡</button>
-        <button data-f="done">한 곡</button>
-        <button data-f="all">전체</button>
-      </div>
-      <input id="q" type="search" placeholder="곡 제목 검색">
+      <div class="who"><span id="me"></span><a href="#" id="logout">다른 사람으로</a></div>
     </header>
+
+    <div class="sheet" id="help" hidden>
+      <div class="sheetbox" role="dialog" aria-labelledby="helptitle">
+        <div class="sheethead"><b id="helptitle">수집 대상 찬양팀</b><button class="icon" id="helpclose" aria-label="닫기">✕</button></div>
+        <p class="sheetsub">아래 유튜브 채널의 예배·찬양 영상에서 곡을 모았습니다. 매주 자동으로 새 곡이 추가됩니다.</p>
+        <div id="teams">불러오는 중…</div>
+      </div>
+    </div>
     <div id="list"></div>
     <button class="more" id="more" hidden>더 보기</button>
   </section>
@@ -250,6 +281,43 @@ $("go").onclick = login;
 $("pin").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 $("more").onclick = () => { shown += PAGE; render(false); };
 $("q").addEventListener("input", () => render(true));
+// 검색: 돋보기를 누르면 입력창이 나오고, 다시 누르면 지우고 들어간다
+$("searchbtn").onclick = () => {
+  const q = $("q"), open = q.hidden;
+  q.hidden = !open;
+  $("searchbtn").classList.toggle("on", open);
+  $("searchbtn").setAttribute("aria-expanded", String(open));
+  if (open) q.focus();
+  else if (q.value) { q.value = ""; render(true); }
+};
+
+// 물음표: 수집 대상 찬양팀 (저장소의 채널 목록을 그대로 읽어 온다)
+let teamsLoaded = false;
+async function loadTeams() {
+  const box = $("teams");
+  try {
+    const txt = await (await fetch("data/channels.csv", { cache: "no-cache" })).text();
+    const rows = txt.trim().split(/\r?\n/).map(l => l.split(","));
+    const h = rows.shift(), ni = h.indexOf("name"), gi = h.indexOf("group"), ei = h.indexOf("enabled");
+    const on = rows.filter(r => (r[ei] || "").trim().toUpperCase() === "Y");
+    if (!on.length) throw new Error("empty");
+    const groups = {};
+    on.forEach(r => (groups[r[gi] || "기타"] = groups[r[gi] || "기타"] || []).push(r[ni]));
+    box.textContent = "";
+    const label = { "워십": "워십팀", "교회": "교회" };
+    Object.keys(groups).forEach(g => {
+      const t = document.createElement("div"); t.className = "grp-t"; t.textContent = `${label[g] || g} (${groups[g].length})`;
+      const c = document.createElement("div"); c.className = "chips";
+      groups[g].forEach(n => { const s = document.createElement("span"); s.textContent = n; c.appendChild(s); });
+      box.append(t, c);
+    });
+    teamsLoaded = true;
+  } catch { box.textContent = "목록을 불러오지 못했습니다. 잠시 후 다시 열어 주세요."; }
+}
+$("helpbtn").onclick = () => { $("help").hidden = false; if (!teamsLoaded) loadTeams(); };
+$("helpclose").onclick = () => { $("help").hidden = true; };
+$("help").onclick = e => { if (e.target === $("help")) $("help").hidden = true; };
+
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
   filter = b.dataset.f; render(true);

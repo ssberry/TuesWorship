@@ -1,12 +1,13 @@
 """
-data/setlist_songs.csv -> Supabase ws_songs 적재 (GitHub Actions에서 실행)
+data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실행)
 
-- 같은 곡 판정: 수집기가 만든 '정규화' 키 기준
-- 표시 곡명: 그 곡이 처음 등장한 영상의 표기 (실행할 때마다 바뀌지 않도록 고정)
+- 같은 곡 판정: 수집기의 '정규화' 키 + data/aliases.csv (정규화키,합칠정규화키)
+- 표시 곡명: 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
-- 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범
-- data/aliases.csv (선택): 정규화키,합칠정규화키  -> 표기가 다른 같은 곡을 수동으로 합침
-- 동기화: 이번 목록에 없는 곡은 '응답이 하나도 없을 때만' 삭제 (응답이 달린 곡은 절대 지우지 않음)
+- 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범 > 연주
+- 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
+  · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
+  · 목록에서 빠진 곡은 응답이 하나도 없을 때만 삭제
 
 환경변수: SUPABASE_URL, SUPABASE_SECRET_KEY
 """
@@ -16,95 +17,170 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from collections import Counter, defaultdict
+from datetime import date
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from worship_setlist_collector import norm  # noqa: E402
 
 SONGS = "data/setlist_songs.csv"
 ALIASES = "data/aliases.csv"
-LINK_RANK = {"단곡": 0, "예배": 1, "앨범": 2}
+LINK_RANK = {"단곡": 0, "예배": 1, "앨범": 2, "연주": 3}
 
 
 def load_aliases():
     if not os.path.exists(ALIASES):
         return {}
     with open(ALIASES, encoding="utf-8-sig") as f:
-        return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
+        a = {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
+
+    def root(k, depth=0):
+        return root(a[k], depth + 1) if k in a and a[k] != k and depth < 10 else k
+    return {k: root(k) for k in a}
 
 
-def build():
-    alias = load_aliases()
+def build(alias=None):
+    alias = load_aliases() if alias is None else alias
     with open(SONGS, encoding="utf-8-sig") as f:
         rows = [r for r in csv.DictReader(f) if r.get("정규화")]
     songs = {}
     for r in rows:
         k = alias.get(r["정규화"], r["정규화"])
-        s = songs.setdefault(k, {"first": (r["날짜"], r["곡명"]), "count": 0, "link": None})
-        if (r["날짜"], r["곡명"]) < s["first"]:
-            s["first"] = (r["날짜"], r["곡명"])
+        s = songs.setdefault(k, {"own": Counter(), "all": Counter(), "count": 0, "link": None})
+        s["all"][r["곡명"].strip()] += 1
+        if r["정규화"] == k:
+            s["own"][r["곡명"].strip()] += 1
         if r["집계포함"].startswith("Y"):
             s["count"] += 1
-        cand = (LINK_RANK.get(r["유형"], 9), "-" + r["날짜"], r["URL"])  # 낮은 순위, 최신 날짜 우선
+        try:
+            age = -date.fromisoformat(r["날짜"]).toordinal()
+        except ValueError:
+            age = 0
+        cand = (LINK_RANK.get(r["유형"], 9), age, r["URL"])          # 낮은 순위, 최신 날짜 우선
         if s["link"] is None or cand < s["link"]:
             s["link"] = cand
-    ordered = sorted(songs.values(), key=lambda s: (-s["count"], s["first"][1]))
+    for k, s in songs.items():
+        c = s["own"] or s["all"]
+        s["title"], s["key"] = sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
     out, seen = [], set()
-    for i, s in enumerate(ordered, 1):
-        title = s["first"][1].strip()
-        if title in seen:          # 서로 다른 키인데 표기가 같을 때 충돌 방지
+    for i, s in enumerate(sorted(songs.values(), key=lambda s: (-s["count"], s["title"])), 1):
+        if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지
             continue
-        seen.add(title)
-        out.append({"title": title, "play_count": s["count"],
+        seen.add(s["title"])
+        out.append({"key": s["key"], "title": s["title"], "play_count": s["count"],
                     "youtube_url": s["link"][2] if s["link"] else None, "sort_order": i})
     return out
 
 
-def _headers(key, extra=None):
-    h = {"apikey": key, "Content-Type": "application/json"}
-    if key.startswith("eyJ"):      # 구형 service_role JWT
-        h["Authorization"] = "Bearer " + key
-    h.update(extra or {})
-    return h
+# ───────── Supabase REST ─────────
+class Db:
+    def __init__(self, url, key):
+        self.url, self.key = url.rstrip("/"), key
 
+    def _headers(self, extra=None):
+        h = {"apikey": self.key, "Content-Type": "application/json"}
+        if self.key.startswith("eyJ"):                                # 구형 service_role JWT
+            h["Authorization"] = "Bearer " + self.key
+        h.update(extra or {})
+        return h
 
-def rest(url, key, method, path, body=None, extra=None):
-    req = urllib.request.Request(url.rstrip("/") + "/rest/v1/" + path, method=method, headers=_headers(key, extra),
-                                 data=json.dumps(body).encode() if body is not None else None)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            txt = r.read().decode()
-            return json.loads(txt) if txt else None
-    except urllib.error.HTTPError as e:
-        sys.exit(f"[DB 오류 {e.code} {method} {path[:40]}] {e.read().decode('utf-8', 'ignore')[:400]}")
-
-
-def fetch_all(url, key, path):
-    out, start = [], 0
-    while True:
-        page = rest(url, key, "GET", path, extra={"Range-Unit": "items", "Range": f"{start}-{start + 999}"})
-        out += page or []
-        if not page or len(page) < 1000:
-            return out
-        start += 1000
-
-
-def prune(url, key, keep_titles):
-    existing = fetch_all(url, key, "ws_songs?select=id,title")
-    answered = {r["song_id"] for r in fetch_all(url, key, "ws_responses?select=song_id")}
-    drop = [r["id"] for r in existing if r["title"] not in keep_titles and r["id"] not in answered]
-    for i in range(0, len(drop), 200):
-        ids = ",".join(map(str, drop[i:i + 200]))
-        rest(url, key, "DELETE", f"ws_songs?id=in.({ids})", extra={"Prefer": "return=minimal"})
-    kept_old = sum(1 for r in existing if r["title"] not in keep_titles and r["id"] in answered)
-    return len(drop), kept_old
-
-
-def upsert(url, key, payload):
-    headers = _headers(key, {"Prefer": "resolution=merge-duplicates,return=minimal"})
-    for i in range(0, len(payload), 500):
-        req = urllib.request.Request(url.rstrip("/") + "/rest/v1/ws_songs?on_conflict=title",
-                                     data=json.dumps(payload[i:i + 500]).encode(), headers=headers, method="POST")
+    def rest(self, method, path, body=None, extra=None):
+        req = urllib.request.Request(self.url + "/rest/v1/" + path, method=method, headers=self._headers(extra),
+                                     data=json.dumps(body).encode() if body is not None else None)
         try:
-            urllib.request.urlopen(req, timeout=60).read()
+            with urllib.request.urlopen(req, timeout=60) as r:
+                txt = r.read().decode()
+                return json.loads(txt) if txt else None
         except urllib.error.HTTPError as e:
-            sys.exit(f"[적재 실패 {e.code}] {e.read().decode('utf-8', 'ignore')[:500]}")
+            print(f"::error title=DB 오류 {e.code}::{method} {path[:60]} / {e.read().decode('utf-8', 'ignore')[:300]}")
+            sys.exit(1)
+
+    def fetch_all(self, path):
+        out, start = [], 0
+        while True:
+            page = self.rest("GET", path, extra={"Range-Unit": "items", "Range": f"{start}-{start + 999}"})
+            out += page or []
+            if not page or len(page) < 1000:
+                return out
+            start += 1000
+
+    def songs(self):
+        return self.fetch_all("ws_songs?select=id,title,play_count,youtube_url,sort_order&order=id")
+
+    def responses(self):
+        return self.fetch_all("ws_responses?select=respondent_id,song_id,level&order=respondent_id,song_id")
+
+    def delete_songs(self, ids):
+        for i in range(0, len(ids), 200):
+            self.rest("DELETE", "ws_songs?id=in.(%s)" % ",".join(map(str, ids[i:i + 200])), extra={"Prefer": "return=minimal"})
+
+    def upsert_songs(self, rows, conflict):
+        for i in range(0, len(rows), 500):
+            self.rest("POST", f"ws_songs?on_conflict={conflict}", rows[i:i + 500],
+                      {"Prefer": "resolution=merge-duplicates,return=minimal"})
+
+    def upsert_responses(self, rows):
+        for i in range(0, len(rows), 500):
+            self.rest("POST", "ws_responses?on_conflict=respondent_id,song_id", rows[i:i + 500],
+                      {"Prefer": "resolution=merge-duplicates,return=minimal"})
+
+    def delete_responses_of(self, song_ids):
+        for i in range(0, len(song_ids), 200):
+            self.rest("DELETE", "ws_responses?song_id=in.(%s)" % ",".join(map(str, song_ids[i:i + 200])),
+                      extra={"Prefer": "return=minimal"})
+
+
+def sync(db, songs, alias):
+    existing = db.songs()
+    resp = db.responses()
+    answered = Counter(r["song_id"] for r in resp)
+    by_key = defaultdict(list)
+    for e in existing:
+        k = norm(e["title"])
+        by_key[alias.get(k, k)].append(e)
+
+    new_keys = {s["key"] for s in songs}
+    winners, losers, moved = {}, [], {}
+    for k, rows in by_key.items():
+        rows.sort(key=lambda e: (-answered[e["id"]], e["id"]))
+        winners[k] = rows[0]
+        if k in new_keys and len(rows) > 1:                              # 같은 곡이 여러 행 -> 하나로 합침
+            keep = {r["respondent_id"]: r["level"] for r in resp if r["song_id"] == rows[0]["id"]}
+            lose_ids = {lo["id"] for lo in rows[1:]}
+            losers += sorted(lose_ids)
+            for r in resp:
+                if r["song_id"] in lose_ids and r["level"] > keep.get(r["respondent_id"], -1):
+                    keep[r["respondent_id"]] = r["level"]
+                    moved[(r["respondent_id"], rows[0]["id"])] = r["level"]
+    if moved:
+        db.upsert_responses([{"respondent_id": p, "song_id": s, "level": lv} for (p, s), lv in moved.items()])
+    if losers:
+        db.delete_responses_of(losers)
+        db.delete_songs(losers)
+
+    updates, inserts = [], []
+    for s in songs:
+        row = {"title": s["title"], "play_count": s["play_count"], "youtube_url": s["youtube_url"], "sort_order": s["sort_order"]}
+        w = winners.get(s["key"])
+        if w is None:
+            inserts.append(row)
+        elif any(w[f] != row[f] for f in row):
+            updates.append(dict(row, id=w["id"]))
+
+    # 목록에서 빠진 곡: 응답이 없을 때만 삭제 (그 표기가 다른 곡으로 넘어갈 수 있으니 갱신보다 먼저)
+    gone = [e["id"] for k, rows in by_key.items() if k not in new_keys for e in rows if not answered[e["id"]]]
+    stale = [e for k, rows in by_key.items() if k not in new_keys for e in rows if answered[e["id"]]]
+    db.delete_songs(gone)
+
+    # 제목은 중복될 수 없으므로, 제목이 바뀌는 행은 임시 제목을 거쳐 간다 (서로 맞바꾸는 경우 대비)
+    cur_title = {e["id"]: e["title"] for e in existing}
+    park = [dict(u, title=f"\u200b임시{u['id']}") for u in updates if cur_title.get(u["id"]) != u["title"]]
+    if park:
+        db.upsert_songs(park, "id")
+    db.upsert_songs(updates, "id")
+    db.upsert_songs(inserts, "title")
+    return {"갱신": len(updates), "새 곡": len(inserts), "중복 합침": len(losers),
+            "옮긴 응답": len(moved), "삭제": len(gone), "응답 있어 남김": len(stale)}
 
 
 def main():
@@ -115,12 +191,12 @@ def main():
     if not os.path.exists(SONGS):
         print("수집된 곡 파일이 없어 적재를 건너뜁니다.")
         return
-    songs = build()
-    upsert(url, key, songs)
-    dropped, kept = prune(url, key, {x["title"] for x in songs})
-    print(f"::notice title=곡 정리::목록에서 빠진 곡 {dropped}개 삭제, 응답이 있어 남긴 곡 {kept}개")
+    alias = load_aliases()
+    songs = build(alias)
+    stat = sync(Db(url, key), songs, alias)
     top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:10])
     print(f"::notice title=곡 적재::{len(songs)}곡 / 상위 10: {top}")
+    print("::notice title=곡 정리::" + ", ".join(f"{k} {v}" for k, v in stat.items()))
 
 
 if __name__ == "__main__":
