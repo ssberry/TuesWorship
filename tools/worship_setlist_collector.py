@@ -63,7 +63,7 @@ API = "https://www.googleapis.com/youtube/v3/"
 
 
 # ───────── API ─────────
-def call(endpoint, key, **params):
+def call(endpoint, key, soft=False, **params):
     params["key"] = key
     url = API + endpoint + "?" + urllib.parse.urlencode(params)
     try:
@@ -76,6 +76,9 @@ def call(endpoint, key, **params):
             msg = f"{err.get('message')} / reason={','.join(x.get('reason', '') for x in err.get('errors', []))}"
         except Exception:
             msg = body[:300]
+        if soft and e.code in (403, 404):
+            print(f"::warning title=YouTube API {e.code} ({endpoint})::{msg}")
+            return None
         print(f"::error title=YouTube API {e.code} ({endpoint})::{msg}")
         sys.exit(1)
 
@@ -130,7 +133,9 @@ def iter_uploads(key, playlist_id):
         p = {"part": "snippet", "playlistId": playlist_id, "maxResults": 50}
         if token:
             p["pageToken"] = token
-        data = call("playlistItems", key, **p)
+        data = call("playlistItems", key, soft=True, **p)
+        if data is None:
+            return
         for it in data.get("items", []):
             s = it["snippet"]
             yield s["resourceId"]["videoId"], s.get("title", ""), s.get("publishedAt", "")
@@ -266,7 +271,11 @@ def screen(key, channels):
             rows.append({"채널": ch["name"], "판정": "채널없음"})
             continue
         kw = re.compile(ch["title_keyword"], re.I) if ch["title_keyword"] else None
-        data = call("playlistItems", key, part="snippet", playlistId=pl, maxResults=SCREEN_SAMPLE)
+        data = call("playlistItems", key, soft=True, part="snippet", playlistId=pl, maxResults=SCREEN_SAMPLE)
+        if data is None:
+            rows.append({"채널": ch["name"], "찾은채널명": ch["found_title"], "그룹": ch["group"], "판정": "업로드목록없음"})
+            print(f"{ch['name']}: 업로드 목록 없음")
+            continue
         items = [(i["snippet"]["resourceId"]["videoId"], i["snippet"]["title"], i["snippet"]["publishedAt"][:10])
                  for i in data.get("items", [])]
         latest = items[0][2] if items else ""
