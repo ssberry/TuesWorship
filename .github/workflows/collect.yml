@@ -1,7 +1,7 @@
 name: 송리스트 수집
 
 on:
-  workflow_dispatch:            # Actions 탭에서 수동 실행 (폰 가능)
+  workflow_dispatch:            # Actions 탭에서 수동 실행 (폰 가능) 
   schedule:
     - cron: "17 18 * * 3"       # 매주 목요일 03:17 (KST)
   push:                         # 채널 목록·곡명 보정·스크립트가 바뀌면 자동 실행 (Claude가 푸시만으로 실행 가능)
