@@ -26,6 +26,7 @@ from worship_setlist_collector import norm  # noqa: E402
 SONGS = "data/setlist_songs.csv"
 ALIASES = "data/aliases.csv"
 TITLES = "data/titles.csv"
+CHANNELS = "data/channels.csv"
 LINK_RANK = {"단곡": 0, "예배": 1, "앨범": 2, "연주": 3}
 
 
@@ -48,10 +49,20 @@ def load_titles():
         return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
 
 
+def enabled_channels():
+    if not os.path.exists(CHANNELS):
+        return set()
+    with open(CHANNELS, encoding="utf-8-sig") as f:
+        return {r["name"].strip() for r in csv.DictReader(f) if (r.get("enabled") or "").strip().upper() == "Y"}
+
+
 def build(alias=None):
     alias = load_aliases() if alias is None else alias
     with open(SONGS, encoding="utf-8-sig") as f:
         rows = [r for r in csv.DictReader(f) if r.get("정규화")]
+    on = enabled_channels()
+    if on:      # 수집을 끈 채널의 행만 뺀다. 원본은 그대로라 다른 채널에도 있는 곡은 그 채널 기록으로 남는다
+        rows = [r for r in rows if r["채널"] in on]
     songs = {}
     for r in rows:
         k = alias.get(r["정규화"], r["정규화"])
