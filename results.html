@@ -37,6 +37,8 @@
   .row a { color:var(--acc); text-decoration:none; }
   .stack { display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--line); margin-top:6px; }
   .stack span { display:block; height:100%; }
+  .more { width:100%; margin-top:8px; padding:10px; border:1px dashed var(--line); background:none;
+          border-radius:8px; color:var(--mute); font-size:14px; }
   .muted { color:var(--mute); text-align:center; padding:30px 0; font-size:14px; }
 </style>
 </head>
@@ -115,6 +117,17 @@ function row(r) {
   return box;
 }
 
+const shownBy = {};   // 그룹별로 화면에 그린 곡 수 (곡이 수천 개라 한꺼번에 그리지 않음)
+function fill(sec, list, key) {
+  const n = shownBy[key] || 50;
+  list.slice(0, n).forEach(r => sec.append(row(r)));
+  if (list.length > n) {
+    const b = el("button", "more", `더 보기 (${list.length - n}곡 남음)`);
+    b.onclick = () => { shownBy[key] = n + 100; drawGroups(); };
+    sec.append(b);
+  }
+}
+
 function drawGroups() {
   const g = $("groups"); g.textContent = "";
   const q = $("q").value.trim().toLowerCase();
@@ -128,7 +141,7 @@ function drawGroups() {
     const sec = el("div", "grp");
     const h = el("h2"); const dot = el("span", "dot"); dot.style.background = t.color;
     h.append(dot, document.createTextNode(`${t.id}단계 · ${t.name} (${t.range}점) — ${list.length}곡`));
-    sec.append(h); list.forEach(r => sec.append(row(r))); g.append(sec);
+    sec.append(h); fill(sec, list, "t" + t.id); g.append(sec);
   });
   if (!only) {
     const few = rows.filter(r => tierOf(r) === null && match(r));
@@ -136,7 +149,7 @@ function drawGroups() {
       any = true;
       const sec = el("div", "grp");
       sec.append(el("h2", null, `응답 부족 (${MIN_RESPONSES}명 미만) — ${few.length}곡`));
-      few.forEach(r => sec.append(row(r))); g.append(sec);
+      fill(sec, few, "few"); g.append(sec);
     }
   }
   if (!any) g.append(el("div", "muted", "해당하는 곡이 없습니다."));
@@ -144,10 +157,24 @@ function drawGroups() {
 
 function draw() { drawDist(); drawGroups(); }
 
+// Supabase는 한 번에 최대 1000행만 돌려주므로 1000개씩 끝까지 이어 받는다
+async function fetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) return { error };
+    out.push(...data);
+    if (data.length < 1000) return { data: out };
+  }
+}
+
 async function load() {
-  const [res, cnt] = await Promise.all([sb.rpc("ws_public_results"), sb.rpc("ws_respondent_count")]);
+  const [res, cnt] = await Promise.all([
+    fetchAll(() => sb.rpc("ws_public_results").order("title")),
+    sb.rpc("ws_respondent_count"),
+  ]);
   if (res.error) { $("sub").textContent = "결과를 불러오지 못했습니다."; return; }
-  rows = res.data;
+  rows = res.data.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.play_count - a.play_count);
   const judged = rows.filter(r => tierOf(r) !== null).length;
   $("sub").textContent = `응답자 ${cnt.data ?? 0}명 · 전체 ${rows.length}곡 중 ${judged}곡 판정 · 개인별 응답은 공개하지 않습니다.`;
   draw();

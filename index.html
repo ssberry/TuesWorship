@@ -139,12 +139,23 @@ async function login() {
   token = data; lsSet(token); await enter();
 }
 
+// Supabase는 한 번에 최대 1000행만 돌려주므로 1000개씩 끝까지 이어 받는다
+async function fetchAll(build) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) return { error };
+    out.push(...data);
+    if (data.length < 1000) return { data: out };
+  }
+}
+
 async function enter() {
   const [me, list, mine] = await Promise.all([
     sb.rpc("ws_me", { p_token: token }),
-    sb.from("ws_songs").select("id,title,youtube_url,play_count,sort_order")
-      .order("sort_order").order("id").range(0, 4999),
-    sb.rpc("ws_my_answers", { p_token: token }),
+    fetchAll(() => sb.from("ws_songs").select("id,title,youtube_url,play_count,sort_order")
+      .order("sort_order").order("id")),
+    fetchAll(() => sb.rpc("ws_my_answers", { p_token: token }).order("song_id")),
   ]);
   if (me.error || !me.data || !me.data.length) { lsSet(null); token = null; show("start"); return; }
   if (list.error || mine.error) { toast("불러오기 실패. 새로고침해 주세요."); return; }
