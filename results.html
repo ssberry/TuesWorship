@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>찬양 곡 인지도 결과</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1d1d1b; --mute:#77756f; --line:#e4e2dc;
+          --t1:#1f7a4d; --t2:#5a9a3c; --t3:#c58a12; --t4:#d0672f; --t5:#b4473a; --acc:#2c4f8a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+         background:var(--bg); color:var(--ink); }
+  .wrap { max-width:720px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:8px 0 4px; }
+  .sub { color:var(--mute); font-size:14px; margin:0 0 16px; line-height:1.5; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .dist { display:flex; align-items:flex-end; gap:8px; height:140px; padding-top:18px; }
+  .col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end;
+         height:100%; cursor:pointer; }
+  .col .bar { width:100%; border-radius:6px 6px 0 0; min-height:2px; position:relative; transition:height .3s; }
+  .col .n { font-size:13px; font-weight:600; margin-bottom:4px; }
+  .col .lab { font-size:12px; color:var(--mute); margin-top:6px; text-align:center; line-height:1.3; }
+  .col.off { opacity:.35; }
+  .legend { display:grid; grid-template-columns:1fr; gap:4px; font-size:13px; color:var(--mute); margin-top:12px; }
+  .legend b { color:var(--ink); }
+  .tools { display:flex; gap:8px; margin:14px 0 4px; }
+  .tools input { flex:1; font-size:16px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; }
+  .tools button { padding:0 12px; border:1px solid var(--line); background:#fff; border-radius:8px; font-size:14px; }
+  .grp { margin-top:18px; }
+  .grp h2 { font-size:15px; margin:0 0 6px; display:flex; align-items:center; gap:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .row { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:6px; }
+  .row .top { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+  .row .t { font-weight:600; font-size:15px; word-break:keep-all; }
+  .row .s { font-variant-numeric:tabular-nums; font-weight:700; }
+  .row .meta { display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:12px; color:var(--mute); }
+  .row a { color:var(--acc); text-decoration:none; }
+  .stack { display:flex; height:6px; border-radius:3px; overflow:hidden; background:var(--line); margin-top:6px; }
+  .stack span { display:block; height:100%; }
+  .muted { color:var(--mute); text-align:center; padding:30px 0; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>찬양 곡 인지도 결과</h1>
+  <p class="sub" id="sub">불러오는 중…</p>
+
+  <div class="box">
+    <div class="dist" id="dist"></div>
+    <div class="legend">
+      <div><b>점수</b> = (잘 안다×2 + 알긴 안다×1) ÷ (응답 수×2) × 100</div>
+      <div>막대를 누르면 해당 단계만 보입니다. 응답 수가 적은 곡은 아래에 따로 모았습니다.</div>
+    </div>
+  </div>
+
+  <div class="tools">
+    <input id="q" type="search" placeholder="곡 제목 검색">
+    <button id="reset">전체</button>
+  </div>
+  <div id="groups"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ───── 설정 ─────
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_KEY = "YOUR-PUBLISHABLE-OR-ANON-KEY";
+const MIN_RESPONSES = 3;   // 이보다 응답이 적은 곡은 단계 판정에서 제외
+// ─────────────────
+
+const TIERS = [
+  { id:1, name:"바로 가능",      range:"80~100", color:"var(--t1)" },
+  { id:2, name:"맞춰보면 가능",  range:"60~79",  color:"var(--t2)" },
+  { id:3, name:"연습 필요",      range:"40~59",  color:"var(--t3)" },
+  { id:4, name:"소수만 앎",      range:"20~39",  color:"var(--t4)" },
+  { id:5, name:"새 곡",          range:"0~19",   color:"var(--t5)" },
+];
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth:{ persistSession:false } });
+const $ = id => document.getElementById(id);
+let rows = [], only = null;
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function tierOf(r) { return r.responses >= MIN_RESPONSES ? r.tier : null; }
+
+function drawDist() {
+  const d = $("dist"); d.textContent = "";
+  const counts = TIERS.map(t => rows.filter(r => tierOf(r) === t.id).length);
+  const max = Math.max(1, ...counts);
+  TIERS.forEach((t, i) => {
+    const c = el("div", "col" + (only && only !== t.id ? " off" : ""));
+    c.append(el("div", "n", counts[i]));
+    const b = el("div", "bar"); b.style.background = t.color; b.style.height = (100 * counts[i] / max) + "%";
+    c.append(b, el("div", "lab", `${t.id}단계\n${t.name}`.replace("\n", " ")));
+    c.onclick = () => { only = only === t.id ? null : t.id; draw(); };
+    d.append(c);
+  });
+}
+
+function row(r) {
+  const box = el("div", "row");
+  const top = el("div", "top");
+  top.append(el("div", "t", r.title), el("div", "s", r.score == null ? "-" : r.score));
+  const n = r.responses || 1;
+  const st = el("div", "stack");
+  [[r.n2, "var(--t1)"], [r.n1, "var(--t3)"], [r.n0, "var(--t5)"]].forEach(([v, c]) => {
+    const s = el("span"); s.style.width = (100 * v / n) + "%"; s.style.background = c; st.append(s);
+  });
+  const meta = el("div", "meta");
+  meta.append(el("span", null, `잘 안다 ${r.n2} · 알긴 안다 ${r.n1} · 모른다 ${r.n0}` + (r.play_count ? ` · 예배 ${r.play_count}회` : "")));
+  if (r.youtube_url && /^https:\/\//.test(r.youtube_url)) {
+    const a = el("a", null, "▶ 듣기"); a.href = r.youtube_url; a.target = "_blank"; a.rel = "noopener"; meta.append(a);
+  }
+  box.append(top, st, meta);
+  return box;
+}
+
+function drawGroups() {
+  const g = $("groups"); g.textContent = "";
+  const q = $("q").value.trim().toLowerCase();
+  const match = r => !q || r.title.toLowerCase().includes(q);
+  let any = false;
+  TIERS.forEach(t => {
+    if (only && only !== t.id) return;
+    const list = rows.filter(r => tierOf(r) === t.id && match(r));
+    if (!list.length) return;
+    any = true;
+    const sec = el("div", "grp");
+    const h = el("h2"); const dot = el("span", "dot"); dot.style.background = t.color;
+    h.append(dot, document.createTextNode(`${t.id}단계 · ${t.name} (${t.range}점) — ${list.length}곡`));
+    sec.append(h); list.forEach(r => sec.append(row(r))); g.append(sec);
+  });
+  if (!only) {
+    const few = rows.filter(r => tierOf(r) === null && match(r));
+    if (few.length) {
+      any = true;
+      const sec = el("div", "grp");
+      sec.append(el("h2", null, `응답 부족 (${MIN_RESPONSES}명 미만) — ${few.length}곡`));
+      few.forEach(r => sec.append(row(r))); g.append(sec);
+    }
+  }
+  if (!any) g.append(el("div", "muted", "해당하는 곡이 없습니다."));
+}
+
+function draw() { drawDist(); drawGroups(); }
+
+async function load() {
+  const [res, cnt] = await Promise.all([sb.rpc("ws_public_results"), sb.rpc("ws_respondent_count")]);
+  if (res.error) { $("sub").textContent = "결과를 불러오지 못했습니다."; return; }
+  rows = res.data;
+  const judged = rows.filter(r => tierOf(r) !== null).length;
+  $("sub").textContent = `응답자 ${cnt.data ?? 0}명 · 전체 ${rows.length}곡 중 ${judged}곡 판정 · 개인별 응답은 공개하지 않습니다.`;
+  draw();
+}
+
+$("q").addEventListener("input", drawGroups);
+$("reset").onclick = () => { only = null; $("q").value = ""; draw(); };
+load();
+</script>
+</body>
+</html>
