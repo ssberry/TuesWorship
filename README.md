@@ -1,4 +1,4 @@
-# TuesWorship — 찬양 곡 인지도 조사
+# TuesWorship — 화요모임팀 찬양DB
 
 - `index.html` : 설문 (이름 + PIN 4자리, 누를 때마다 자동 저장, 이어하기)
 - `results.html` : 공개 결과 (점수 분포, 5단계, 개인 응답 비공개)
