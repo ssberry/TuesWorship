@@ -255,7 +255,7 @@ def parse_setlist(desc, channel_names=()):
     return []
 
 
-CHANNEL_WORDS = r"(마커스\s*워십|markers|피아\s*워십|f\.?i\.?a|화요모임|예수전도단|ywam|어노인팅|anointing|live\s*worship|워십|worship)"
+CHANNEL_WORDS = r"(제이어스|j-?us\b|마커스\s*워십|markers|피아\s*워십|f\.?i\.?a|화요모임|예수전도단|ywam|어노인팅|anointing|live\s*worship|워십|worship)"
 
 
 def song_from_title(title, channel_name):
@@ -308,7 +308,10 @@ def extract(title, desc, sec, channel_name):
     names = (channel_name,)
     setlist = parse_setlist(desc, names)
     kind = classify(title, desc, sec, setlist)
-    if kind in ("예배", "앨범"):
+    if kind == "앨범" and not setlist and sec <= SINGLE_MAX_SEC:
+        t = song_from_title(title, channel_name)          # 앨범 트랙 하나짜리 영상: 제목에서 곡명
+        songs = [("", t)] if t else []
+    elif kind in ("예배", "앨범"):
         songs = setlist
     elif kind in ("단곡", "연주"):
         t = song_from_title(title, channel_name)
