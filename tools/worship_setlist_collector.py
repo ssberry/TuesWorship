@@ -314,7 +314,8 @@ def screen(key, channels):
 
 
 def main():
-    key = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("YT_API_KEY")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    key = (args[0] if args else os.environ.get("YT_API_KEY") or "").strip().strip('"\'')
     if not key:
         sys.exit(__doc__)
     done = {r["영상ID"] for r in read_csv(VIDEOS_CSV)}

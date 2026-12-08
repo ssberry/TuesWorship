@@ -38,6 +38,8 @@ jobs:
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
+            # 키 값은 출력하지 않고 형식만 점검 (길이, AIza 시작 여부, 공백 포함 여부)
+            python3 -c "import os;k=os.environ['YT_API_KEY'];s=k.strip();print(f'::notice title=YT_API_KEY 형식::길이 {len(k)} (공백제거 {len(s)}), AIza로 시작 {s.startswith(\"AIza\")}, 공백/줄바꿈 포함 {k!=s or \" \" in k}')"
           fi
       - name: 채널 선별 (전체 채널, 최근 50개 표본)
         if: steps.keys.outputs.ok == 'true'
