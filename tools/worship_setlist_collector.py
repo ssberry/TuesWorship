@@ -62,7 +62,7 @@ JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|htt
                        r"식사|세션|쉬는\s*시간|등록|접수|interview|conference|번역|컨퍼런스|광고|기도\s*부탁|소개$|티셔츠|클래스|인터뷰|^●|"
                        r"\d+\s*월(\s*\d+\s*일)?|\d{4}\s*[.\-/]\s*\d|발매|목사님|선교사|설교|선교\s*보고|notice|배우기|감사\s*예배|\bin\s+\S*교회|"
                        r"대학교|판매|\bsubs?\b|^악보$|작사|작곡|\?|방송|예배\s*전$|이야기|sample|credit|\bclip\b|^prelude$|^with$|함께\s*합니다|스터디|^Q\d|목사|게스트|만\s*뷰|선공개|출간|^마무리$|^입례송?$|^연습|"
-                       r"초대합니다|^(드럼|피아노|베이스|기타|건반)$|^(?=.{12,}).*[.!]$|"
+                       r"초대합니다|^(드럼|피아노|베이스|기타|건반)$|^blessing(\s*(time|song))?$|^(?=.{12,}).*[.!]$|"
                        r"^live\s*worship$|^(뉴젠|마커스\s*워십|어노인팅|예람|팀룩|브리지\s*임팩트|위러브|제이어스|아가파오|아이자야))", re.I)
 NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
 INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
