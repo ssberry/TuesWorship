@@ -1,5 +1,4 @@
 -- 관리자 전용: 응답자 한 명의 답변별 곡 목록
--- admin.sql 을 먼저 실행한 뒤, 이 파일을 Supabase SQL Editor 에서 그대로 한 번 실행 (비밀번호는 바꾸지 않음)
 create or replace function ws_admin_answers(p_pw text, p_name text)
 returns table(title text, level smallint, youtube_url text, updated_at timestamptz)
 language plpgsql security definer set search_path = public, extensions as $$

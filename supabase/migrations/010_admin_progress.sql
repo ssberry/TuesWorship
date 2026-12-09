@@ -1,5 +1,5 @@
 -- 관리자 전용: 응답자별 진도 조회
--- 사용법: 맨 아래 '여기에-비밀번호' 를 원하는 비밀번호로 바꾼 뒤 Supabase SQL Editor 에서 한 번 실행
+-- 비밀번호는 GitHub Secrets 의 ADMIN_PASSWORD 로 워크플로가 넣는다 (저장소에 비밀번호를 두지 않음)
 create table if not exists ws_admin (id int primary key default 1 check (id = 1), pw_hash text not null);
 alter table ws_admin enable row level security;          -- 정책 없음 = 공개 키로는 읽기·쓰기 불가
 
@@ -28,6 +28,3 @@ end $$;
 
 revoke all on function ws_admin_progress(text) from public;
 grant execute on function ws_admin_progress(text) to anon, authenticated;
-
-insert into ws_admin(id, pw_hash) values (1, crypt('여기에-비밀번호', gen_salt('bf')))
-on conflict (id) do update set pw_hash = excluded.pw_hash;

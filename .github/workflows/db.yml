@@ -1,0 +1,42 @@
+name: DB 적용
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/migrations/**"
+      - ".github/workflows/db.yml"
+
+concurrency:
+  group: db
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: SQL 적용
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          if [ -z "$DB_URL" ]; then
+            echo "::warning title=DB 적용 건너뜀::저장소 Secrets에 SUPABASE_DB_URL이 없습니다."
+            exit 0
+          fi
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          for f in supabase/migrations/*.sql; do
+            echo "▶ $f"
+            psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f "$f" || { echo "::error title=DB 적용 실패::$f"; exit 1; }
+          done
+          if [ -n "$ADMIN_PASSWORD" ]; then
+            psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v pw="$ADMIN_PASSWORD" <<'SQL'
+          insert into ws_admin(id, pw_hash) values (1, extensions.crypt(:'pw', extensions.gen_salt('bf')))
+          on conflict (id) do update set pw_hash = excluded.pw_hash;
+          SQL
+            echo "::notice title=관리자 비밀번호::ADMIN_PASSWORD로 설정했습니다."
+          fi
+          echo "::notice title=DB 적용 완료::$(ls supabase/migrations/*.sql | wc -l)개 파일 적용"
