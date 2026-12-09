@@ -29,6 +29,7 @@ import re
 import sys
 import urllib.error
 import urllib.parse
+import unicodedata
 import urllib.request
 from datetime import date, timedelta
 
@@ -59,6 +60,9 @@ JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|htt
                        r"recap|\bsession\b|설명회|teaser|아웃리치|묵상|오픈\s*예배|부흥회|세미나|강의|\bvol\.?\s*\d|\.co\.kr|\.com\b|"
                        r"^(후렴|코러스|찬송가|입례|verse|chorus|bridge|eng|kor|welove.*)$|^[가-힣]{2,4}\s*(사|곡|작사|작곡|사곡)$|"
                        r"식사|세션|쉬는\s*시간|등록|접수|interview|conference|번역|컨퍼런스|광고|기도\s*부탁|소개$|티셔츠|클래스|인터뷰|^●|"
+                       r"\d+\s*월(\s*\d+\s*일)?|\d{4}\s*[.\-/]\s*\d|발매|목사님|선교사|설교|선교\s*보고|notice|배우기|감사\s*예배|\bin\s+\S*교회|"
+                       r"대학교|판매|\bsubs?\b|^악보$|작사|작곡|\?|방송|예배\s*전$|이야기|sample|credit|\bclip\b|^prelude$|^with$|함께\s*합니다|스터디|^Q\d|목사|게스트|만\s*뷰|선공개|출간|^마무리$|^입례송?$|^연습|"
+                       r"초대합니다|^(드럼|피아노|베이스|기타|건반)$|^(?=.{12,}).*[.!]$|"
                        r"^live\s*worship$|^(뉴젠|마커스\s*워십|어노인팅|예람|팀룩|브리지\s*임팩트|위러브|제이어스|아가파오|아이자야))", re.I)
 NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
 INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
@@ -225,9 +229,27 @@ EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿⬀-⯿️]")
 KEY_TAIL = re.compile(r"\s*(?:[|ㅣ/]\s*)?(?:key\s*[:：]?\s*)?\b[A-G](?:#|b|♭|♯)?m?\s*(?:key)?\s*$", re.I)
 
 
+def tidy(t):
+    """자모가 풀린 한글(NFD)을 합치고, 보이지 않는 문자를 없앤다. 이걸 안 하면 한글 판정과 곡 키가 전부 어긋난다."""
+    t = unicodedata.normalize("NFC", t or "")
+    return "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp") else c for c in t)
+
+
+CREDIT_PAREN = re.compile(r"\s*[\(\[][^()\[\]]*(작사|작곡|편곡|사\s*[,/·&]|[,/·&]\s*곡|곡\s*[:：]?\s*[가-힣]{2,4}\s*[\)\]]|"
+                          r"lead|leaer|인도|목사|간사|feat|vocal|\bWL\b)[^()\[\]]*[\)\]]", re.I)
+LEAD_JUNK = re.compile(r"^(?:[\s_\-–—•·*+,./]+|(?:track|tr)\s*\.?\s*\d+\s*[_.\-]*|[O0-9]{1,3}-\d+\.?\s+|(?:O\d|\d{3})\s+(?=[가-힣A-Za-z])|"
+                       r"\d{1,2}\s*[.)_]\s*|\d{1,2}\s+(?=[가-힣])|\d{1,2}\s+(?=[A-Za-z]{4})|\d{2}(?=[가-힣]))", re.I)
+
+
 def clean_title(t):
+    t = tidy(t)
     t = EMOJI.sub("", t)
-    t = re.sub(r"[\u0000-\u001f\u200b-\u200f\u2028\u2029\ufeff]", " ", t)    # 보이지 않는 제어 문자
+    t = CREDIT_PAREN.sub("", t)                                          # (작사/곡 홍길동), [작곡: 홍길동], (Worship Leader. 홍길동)
+    for _ in range(4):                                                   # 머리에 붙은 기호·번호를 반복해서 뗀다
+        n = LEAD_JUNK.sub("", t, count=1)
+        if n == t:
+            break
+        t = n
     t = re.sub(r"https?://\S+", "", t)
     t = re.sub(r"^[\s+,]+", "", t)                                       # + 곡명 / , 곡명
     t = re.sub(r"^찬양\s*[\"“]", "", t)
@@ -252,6 +274,12 @@ def clean_title(t):
     t = re.sub(r"[,\s]*worship\s*leader[.:]?.*$", "", t, flags=re.I)
     t = re.sub(r"\s*\|?\s*\bby\s+" + CHANNEL_WORDS + r".*$", "", t, flags=re.I)       # 곡명 | By 아이자야 씩스티원
     t = re.sub(r"\s*숨겨진\s*악기와\s*음색", "", t)
+    t = re.sub(r"[_\s]*\bfeat\b\.?.*$", "", t, flags=re.I)
+    t = re.sub(r"^(?:title[_\s]*\d*|offering\s*song\s*[:_]?|re[_:])\s*", "", t, flags=re.I)   # Title_03 곡명 / OFFERING SONG: 곡명 / RE_곡명
+    t = re.sub(r"\s*/\s*(일본|인도네시아|카렌|중국|[가-힣]+어권?)\s*$", "", t)                  # 곡명 _외국어 제목 / 인도네시아
+    t = re.sub(r"\s*\[[^\]]{1,8}\]\s*$", "", t)                                              # 곡명 [헌금송]
+    t = re.sub(r"\s+with\s+[가-힣]{2,4}\s*$", "", t, flags=re.I)
+    t = re.sub(r"\s+l\s+[A-Z][A-Za-z .]+$", "", t)                                           # 곡명 l Matt Crocker
     t = re.sub(r"\s*\((?:reprise|rock\s*version|acoustic[^)]*|psalm[^)]*|[^)]*:\d+[^)]*)\)\s*$", "", t, flags=re.I)
     t = re.sub(r"\s{2,}", " ", t)
     t = KEY_TAIL.sub("", t)
@@ -269,6 +297,10 @@ def is_song(t):
     if JUNK_LINE.search(t) or NOT_SONG.match(t):
         return False
     if re.match(r"^\[[^\]]*\]$", t) or NON_SONG_TAG.match(t):              # [말씀], [광고] 홍길동
+        return False
+    if t.count("(") != t.count(")") or t.count("[") != t.count("]") or t[0] in "[)]":   # 잘린 조각: '곡 천관웅)'
+        return False
+    if re.match(r"^(작?사|작?곡|편곡|노래|글)\s*[:：]?\s*[가-힣]{0,4}$", t):               # 작곡 홍길동
         return False
     return True
 
@@ -330,18 +362,22 @@ def song_from_title(title, channel_name):
     """단곡 영상 제목에서 곡명만 추출"""
     if "?" in title:
         return ""
-    t = EMOJI.sub("", title)
+    t = EMOJI.sub("", tidy(title))
+    t = CREDIT_PAREN.sub("", t)
+    t = re.sub(r"\s+(?:I\s+)?작사\s*&?\s*작곡\s+[가-힣]{2,4}", " ", t)                 # 곡명 I 작사&작곡 홍길동
     t = re.sub(r"\s+by\s+" + CHANNEL_WORDS + r".*$", "", t, flags=re.I)           # God is Here by Isaiah 6tyOne
     t = re.sub(r"[\[【<〈].*?[\]】>〉]", " ", t)
     t = re.sub(r"#\S+", " ", t)
     t = re.sub(r"^\s*\d{1,2}\s*[._]\s*", "", t)
-    parts = [p.strip() for p in re.split(r"\s[|ㅣ/]\s|ㅣ|\s[-–—]\s|\s/\s?|\s?/\s", t) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\s[|ㅣ/I]\s|ㅣ|\s[-–—]\s|\s/\s?|\s?/\s", t) if p.strip()]
     junk = re.compile(rf"({CHANNEL_WORDS}|{re.escape(channel_name)}|인도|leader|vocal|보컬|연주|official|\bmv\b|m/v|lyric|가사|"
-                      r"audio|\bsub\b|\d{4}|\d+집|세미나|캠프|집회|버전|ver\b)", re.I)
+                      r"audio|\bsub\b|\d{4}|\d+집|세미나|캠프|집회|버전|ver\b|영상|한\s*곡|실황|예배$)", re.I)
     parts = [re.sub(r"\([^)]*\)", "", p).strip() for p in parts]      # (Official) 등 괄호는 판정 전에 제거
     ch_key = norm(channel_name)                                       # 띄어쓰기가 달라도 채널 이름이면 곡명이 아님
     cands = [p for p in parts if p and not junk.search(p) and not (ch_key and ch_key in norm(p))]
-    han = [p for p in cands if re.search(r"[가-힣]", p)]
+    if len(cands) > 1:                                               # 맨 앞이 아닌 '홍길동' 같은 이름 조각은 버린다
+        cands = cands[:1] + [p for p in cands[1:] if not re.fullmatch(r"[가-힣]{2,4}", p)]
+    han = [p for p in cands if re.search(r"[가-힣]", p) and (" " in p or len(p) >= 5 or p is cands[0])]
     s = (han or cands or [""])[0]
     s = re.sub(r"\([^)]*\)", "", s)
     s = clean_title(s)
@@ -350,6 +386,7 @@ def song_from_title(title, channel_name):
 
 def norm(s):
     """곡 비교용 키: 괄호 제거, 한글이 있으면 영문 병기 제거, 공백/기호 제거"""
+    s = unicodedata.normalize("NFC", s)
     outer = re.sub(r"[\(\[].*?[\)\]]", "", s)
     if not re.search(r"[가-힣]", outer):
         inner = " ".join(re.findall(r"[\(\[]([^\)\]]*[가-힣][^\)\]]*)[\)\]]", s))
@@ -378,6 +415,7 @@ def extract(title, desc, sec, channel_name):
       15분 초과  : 설명란 우선 (예배 영상). 제목은 '화요모임 12/1' 같은 회차명이라 곡명이 아님.
     유형(단곡/앨범/연주)은 추출 방법이 아니라 꼬리표로만 쓴다.
     """
+    title, desc = tidy(title), unicodedata.normalize("NFC", desc or "")
     if 0 < sec <= SHORTS_MAX_SEC:
         return "쇼츠", []
     album = bool(ALBUM_HINT.search(title) or "℗" in desc or "provided to youtube" in desc.lower())
@@ -444,6 +482,22 @@ def soft_split(s, known):
     return [s]
 
 
+NAME_CTX = re.compile(r"(?:인도|인도자|설교|vocal|보컬|leader|leading|작사|작곡|편곡)\s*[:：.|ㅣ_\-]\s*([가-힣]{2,4})(?![가-힣])|"
+                      r"(?<![가-힣])([가-힣]{2,4})\s*(?:목사|간사|전도사|선교사|형제|자매)(?![가-힣])", re.I)
+
+
+def person_names(videos):
+    """설명란·제목에서 '인도 홍길동', '홍길동 목사' 꼴로 3번 이상 나온 이름. 곡명 자리에 이름만 덩그러니 온 것을 걸러내는 데 쓴다."""
+    c = {}
+    for v in videos:
+        for m in NAME_CTX.finditer(tidy(v["제목"]) + "\n" + unicodedata.normalize("NFC", v["설명란"] or "")):
+            n = m.group(1) or m.group(2)
+            c[n] = c.get(n, 0) + 1
+    common = {"예배", "찬양", "말씀", "기도", "은혜", "사랑", "예수", "주님", "하나님", "성령", "축복", "감사", "소망", "믿음", "시선", "소원",
+              "비전", "부흥", "임재", "영광", "십자가", "임마누엘", "할렐루야", "호산나", "마라나타", "전부", "고백", "여정", "위로", "자유"}
+    return {n for n, k in c.items() if k >= 3 and n not in common}
+
+
 def rebuild():
     """API 호출 없이 setlist_videos.csv 의 설명란으로 setlist_songs.csv 를 다시 만듦 (정제 규칙 바꾼 뒤 사용)"""
     videos = read_csv(VIDEOS_CSV)
@@ -452,6 +506,8 @@ def rebuild():
     for v in videos:
         sec = int(float(v.get("길이(분)") or 0) * 60)
         parsed.append(extract(v["제목"], v["설명란"], sec, v["채널"]))
+    names = person_names(videos)
+    parsed = [(kind, [(t, s) for t, s in songs if s.replace(" ", "") not in names]) for kind, songs in parsed]
     known = {}                                     # 구분자 없는 곡명만으로 센 등장 횟수
     for _, songs in parsed:
         for _, s in songs:
