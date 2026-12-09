@@ -136,7 +136,7 @@
       <div class="sheetbox" role="dialog" aria-labelledby="helptitle">
         <div class="sheethead"><b id="helptitle">수집 대상 찬양팀</b><button class="icon" id="helpclose" aria-label="닫기">✕</button></div>
         <p class="sheetsub">아래 유튜브 채널의 예배·찬양 영상에서 곡을 모았습니다. 매주 자동으로 새 곡이 추가됩니다.<br>
-          곡은 차례로 열립니다: ① 찬양팀이 2회 이상 부른 곡 → ② 1회 부른 곡 → ③ 음원·연주만 있는 곡 → ④ 교회 채널 곡. 찬송가는 뺐습니다.</p>
+          곡은 많이 부른 순서로 차례로 열립니다: ① 6회 이상 → ② 4~5회 → ③ 2~3회 → ④ 1회 → ⑤ 음원·연주만 있는 곡 → ⑥ 교회 채널 곡. 찬송가는 뺐습니다.</p>
         <div id="teams">불러오는 중…</div>
       </div>
     </div>
@@ -210,7 +210,7 @@ async function enter() {
 
 function show(which) { $("start").hidden = which !== "start"; $("main").hidden = which !== "main"; }
 
-// 곡은 단계별로 차례로 열린다: 1 많이 부른 곡(2회 이상) → 2 한 번 부른 곡 → 3 음원·연주만 있는 곡 → 4 교회 채널 곡.
+// 곡은 단계별로 차례로 열린다: 6회 이상 → 4~5회 → 2~3회 → 1회 → 음원·연주만 → 교회 채널 곡.
 // sort_order 의 10만 자리가 단계. 앞 단계를 모두 답해야 다음 단계가 보인다.
 const STAGE_SIZE = 100000, HIDDEN = 900000;
 const stageOf = s => Math.floor(s.sort_order / STAGE_SIZE);

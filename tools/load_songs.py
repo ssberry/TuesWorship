@@ -5,7 +5,7 @@ data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실�
 - 표시 곡명: data/titles.csv 에 지정한 제목, 없으면 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 페이지 안에서 재생되는 영상 먼저, 그 안에서 단곡(최신) > 예배 타임스탬프(최신) > 앨범 > 연주
-- 단계: 1 찬양팀 2회 이상 → 2 찬양팀 1회 → 3 찬양팀 음원·연주만 → 4 교회 채널만(channels.csv enabled=2). sort_order 10만 자리가 단계
+- 단계: 6회 이상 → 4~5회 → 2~3회 → 1회 → 음원·연주만 → 교회 채널만(channels.csv enabled=2). sort_order 10만 자리가 단계
 - 찬송가(data/hymns.csv 와 제목이 같은 곡, 예외는 hymn_overrides.csv)는 sort_order 900000 이상으로 두어 화면에서 숨긴다
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
   · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
@@ -94,7 +94,7 @@ def hymn_checker(alias):
 
 # 곡은 단계별로 차례로 열린다. sort_order 의 10만 자리가 단계 번호 (앞 단계를 모두 답해야 다음 단계가 보임)
 STAGE_SIZE = 100000
-STAGES = ["찬양팀 2회 이상", "찬양팀 1회", "찬양팀 음원·연주만", "교회 채널만"]
+STAGES = ["찬양팀 6회 이상", "찬양팀 4~5회", "찬양팀 2~3회", "찬양팀 1회", "찬양팀 음원·연주만", "교회 채널만"]
 STAGE2_BASE = STAGE_SIZE
 
 
@@ -151,8 +151,9 @@ def build(alias=None):
         if is_hymn(s["key"]):
             return len(STAGES)                       # 숨김
         if s["key"] not in keys1:
-            return 3                                 # 교회 채널에만 있는 곡: 맨 마지막
-        return 0 if s["count"] >= 2 else (1 if s["count"] == 1 else 2)
+            return 5                                 # 교회 채널에만 있는 곡: 맨 마지막
+        c = s["count"]
+        return 0 if c >= 6 else 1 if c >= 4 else 2 if c >= 2 else 3 if c == 1 else 4
     out, seen, n = [], set(), [0] * (len(STAGES) + 1)
     for s in sorted(songs.values(), key=lambda s: (tier(s), -s["count"], s["title"])):
         if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지
