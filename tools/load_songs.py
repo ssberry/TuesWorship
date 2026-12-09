@@ -4,7 +4,7 @@ data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실�
 - 같은 곡 판정: 수집기의 '정규화' 키 + data/aliases.csv (정규화키,합칠정규화키)
 - 표시 곡명: data/titles.csv 에 지정한 제목, 없으면 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
-- 듣기 링크 우선순위: 단곡 영상(최신) > 예배 영상 타임스탬프(최신) > 앨범 > 연주
+- 듣기 링크 우선순위: 페이지 안에서 재생되는 영상 먼저, 그 안에서 단곡(최신) > 예배 타임스탬프(최신) > 앨범 > 연주
 - 채널 단계 (channels.csv enabled): Y = 기본 곡, 2 = 추가 곡(sort_order 100000 이상, 기본 곡을 다 한 사람에게만 보임)
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
   · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
@@ -62,6 +62,14 @@ def channel_stages():
     return {n: (1 if v == "Y" else 2) for n, v in m.items() if v in ("Y", "2")}
 
 
+def link_url(link):
+    """재생 가능한 영상이 하나도 없는 곡은 주소에 e=0 을 붙여, 페이지가 바로 유튜브로 보내게 한다."""
+    if not link:
+        return None
+    url, blocked = link[3], link[4]
+    return url + ("&" if "?" in url else "?") + "e=0" if blocked else url
+
+
 def build(alias=None):
     alias = load_aliases() if alias is None else alias
     with open(SONGS, encoding="utf-8-sig") as f:
@@ -85,7 +93,8 @@ def build(alias=None):
             age = -date.fromisoformat(r["날짜"]).toordinal()
         except ValueError:
             age = 0
-        cand = (LINK_RANK.get(r["유형"], 9), age, r["URL"])          # 낮은 순위, 최신 날짜 우선
+        blocked = r.get("임베드") in ("N", "X")                       # 페이지 안 재생 불가(N) / 삭제·비공개(X)
+        cand = (2 if r.get("임베드") == "X" else int(blocked), LINK_RANK.get(r["유형"], 9), age, r["URL"], blocked)
         if s["link"] is None or cand < s["link"]:
             s["link"] = cand
     fixed = load_titles()
@@ -102,7 +111,7 @@ def build(alias=None):
         stage2 = s["key"] not in keys1
         n1 += not stage2
         out.append({"key": s["key"], "title": s["title"], "play_count": s["count"],
-                    "youtube_url": s["link"][2] if s["link"] else None,
+                    "youtube_url": link_url(s["link"]),
                     "sort_order": (STAGE2_BASE + len(out) - n1 + 1) if stage2 else n1})
     return out
 

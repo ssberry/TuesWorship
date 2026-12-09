@@ -54,7 +54,7 @@ NOT_SONG = re.compile(
 JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|http|www\.|@|#|구독|좋아요|알림\s*설정|후원|계좌|"
                        r"instagram|facebook|youtube|문의|contact|e-?mail|☎|tel\b|소식|질문|\bMW\d{4}|\bQ&A|안내|모집|신청|bgm|\d+\s*/\s*\d+$|(목사|전도사|간사|찬양팀|찬양단|찬양대|성가대|중창단|교회|선교회)$|실황|콘서트|preview|째\s*날|"
                        r"^(vocal|composed|arranged|lyrics|written|produced|mixed|mastered|recorded|directed|worship\s*leader)\b|"
-                       r"(니다|세요|해요|어요|에요|습니다|하자|봅시다)[.!~]*$|[.!?]{2,}|직캠|송\s*스토리|story|파송식|간증|메세지|"
+                       r"^(?=.{18,}).*(니다|세요|해요|어요|에요|습니다|하자|봅시다)[.!~]*$|[.!?]{2,}|직캠|송\s*스토리|story|파송식|간증|메세지|"
                        r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind|"
                        r"recap|\bsession\b|설명회|teaser|아웃리치|묵상|오픈\s*예배|부흥회|세미나|강의|\bvol\.?\s*\d|\.co\.kr|\.com\b|"
                        r"^(후렴|코러스|찬송가|입례|verse|chorus|bridge|eng|kor|welove.*)$|^[가-힣]{2,4}\s*(사|곡|작사|작곡|사곡)$|"
@@ -177,10 +177,38 @@ def iter_uploads(key, playlist_id):
 def fetch_details(key, ids):
     out = {}
     for i in range(0, len(ids), 50):
-        data = call("videos", key, part="snippet,contentDetails", id=",".join(ids[i:i + 50]))
+        data = call("videos", key, part="snippet,contentDetails,status", id=",".join(ids[i:i + 50]))
         for v in data.get("items", []):
-            out[v["id"]] = (v["snippet"].get("description", ""), iso_sec(v["contentDetails"].get("duration", "")))
+            out[v["id"]] = (v["snippet"].get("description", ""), iso_sec(v["contentDetails"].get("duration", "")),
+                            "N" if v.get("status", {}).get("embeddable") is False else "Y")
     return out
+
+
+EMBED_BACKFILL_MAX = 30000      # 한 번 실행에 확인할 최대 영상 수 (50개당 1유닛)
+
+
+def backfill_embed(key):
+    """예전에 수집한 영상에 '다른 사이트에서 재생 가능한지'(임베드) 표시를 채운다. 할당량이 떨어지면 다음 실행에서 이어 한다."""
+    videos = read_csv(VIDEOS_CSV)
+    todo = [v for v in videos if not v.get("임베드")][:EMBED_BACKFILL_MAX]
+    if not todo:
+        return
+    done = 0
+    try:
+        for i in range(0, len(todo), 50):
+            chunk = todo[i:i + 50]
+            data = call("videos", key, part="status", id=",".join(v["영상ID"] for v in chunk))
+            st = {x["id"]: x.get("status", {}) for x in data.get("items", [])}
+            for v in chunk:
+                x = st.get(v["영상ID"])
+                v["임베드"] = "X" if x is None else ("N" if x.get("embeddable") is False else "Y")   # X = 삭제·비공개
+            done += len(chunk)
+    except QuotaExceeded as e:
+        print(f"::warning title=YouTube 할당량 소진::재생 가능 여부 확인을 {done}개에서 멈췄습니다. 다음 실행에서 이어 합니다. ({e})")
+    write_csv(VIDEOS_CSV, videos, VIDEO_FIELDS)
+    left = sum(1 for v in videos if not v.get("임베드"))
+    blocked = sum(1 for v in videos if v.get("임베드") in ("N", "X"))
+    print(f"::notice title=재생 가능 여부::이번에 {done}개 확인, 남은 {left}개 / 페이지 안 재생 불가 {blocked}개")
 
 
 def iso_sec(d):
@@ -259,14 +287,19 @@ def songs_from_line(raw, channel_names=()):
 
 def parse_setlist(desc, channel_names=()):
     lines = desc.splitlines()
-    ts = []
+    ts, marks = [], []
     for ln in lines:
         m = TS_LINE.match(ln)
         if m:
+            marks.append(to_sec(m.group(1)))            # 곡이 아닌 줄(기도, 말씀)도 '다음 순서 시작'으로 쓴다
             for s in songs_from_line(m.group(2), channel_names):
                 ts.append((m.group(1), s))
     if len(ts) >= 2:
-        return ts
+        out = []
+        for t, s in ts:
+            nxt = [x for x in marks if x > to_sec(t)]
+            out.append((f"{t}>{min(nxt)}" if nxt else t, s))   # '시작>끝초' : 그 곡만 재생하도록 끝 시각을 함께 둔다
+        return out
     for i, ln in enumerate(lines):
         if SETLIST_HEADER.search(ln) and len(ln) < 40:
             songs = []
@@ -379,9 +412,17 @@ def mark_counted(ch_songs, history):
             r["집계포함"] = "N(앨범)"
 
 
-def song_row(pub, ch, kind, n, t, s, vid, title):
+VIDEO_FIELDS = ["날짜", "채널", "유형", "제목", "길이(분)", "곡수", "영상ID", "URL", "임베드", "설명란"]
+SONG_FIELDS = ["날짜", "채널", "유형", "순서", "곡명", "정규화", "집계포함", "타임스탬프", "URL", "임베드", "영상제목"]
+
+
+def song_row(pub, ch, kind, n, t, s, vid, title, embed=""):
+    t, _, end = t.partition(">")
+    url = f"https://youtu.be/{vid}"
+    if t:
+        url += f"?t={to_sec(t)}" + (f"&end={end}" if end else "")
     return {"날짜": pub, "채널": ch, "유형": kind, "순서": n, "곡명": s, "정규화": norm(s), "집계포함": "",
-            "타임스탬프": t, "URL": f"https://youtu.be/{vid}" + (f"?t={to_sec(t)}" if t else ""), "영상제목": title}
+            "타임스탬프": t, "URL": url, "임베드": embed, "영상제목": title}
 
 
 SOFT_SEP = re.compile(r"\s*,\s+|_|\s*/\s*")
@@ -412,22 +453,16 @@ def rebuild():
     for v, (kind, songs) in zip(videos, parsed):
         songs = [(t, p) for t, s in songs for p in soft_split(s, known)]
         v["유형"], v["곡수"] = kind, len(songs)
-        rows = [song_row(v["날짜"], v["채널"], kind, n, t, s, v["영상ID"], v["제목"]) for n, (t, s) in enumerate(songs, 1)]
+        rows = [song_row(v["날짜"], v["채널"], kind, n, t, s, v["영상ID"], v["제목"], v.get("임베드", ""))
+                for n, (t, s) in enumerate(songs, 1)]
         by_ch.setdefault(v["채널"], []).extend(rows)
     out = []
     for ch, rows in by_ch.items():
         mark_counted(rows, rows)
         out += rows
     if videos:
-        with open(VIDEOS_CSV, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.DictWriter(f, fieldnames=list(videos[0].keys()))
-            w.writeheader()
-            w.writerows(videos)
-    with open(SONGS_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        fields = ["날짜", "채널", "유형", "순서", "곡명", "정규화", "집계포함", "타임스탬프", "URL", "영상제목"]
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(out)
+        write_csv(VIDEOS_CSV, videos, VIDEO_FIELDS)
+    write_csv(SONGS_CSV, out, SONG_FIELDS)
     print(f"재파싱 완료: 영상 {len(videos)}개 -> 곡 {len(out)}행, 고유 {len({r['정규화'] for r in out})}곡")
 
 
@@ -438,10 +473,21 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
+def write_csv(path, rows, fields):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields, restval="", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
 def append_csv(path, rows, fields):
+    """기존 파일 뒤에 붙인다. 열 구성이 달라졌으면 전체를 새 열 구성으로 다시 쓴다."""
+    old = read_csv(path)
+    if old and list(old[0].keys()) != fields:
+        return write_csv(path, old + rows, fields)
     new = not os.path.exists(path)
     with open(path, "a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+        w = csv.DictWriter(f, fieldnames=fields, restval="", extrasaction="ignore")
         if new:
             w.writeheader()
         w.writerows(rows)
@@ -500,7 +546,7 @@ def _screen_rows(key, channels, rows, only_new):
         det = fetch_details(key, [t[0] for t in items])
         st, n_songs, parsed, samples = {}, 0, 0, []
         for vid, title, pub in items:
-            desc, sec = det.get(vid, ("", 0))
+            desc, sec, _ = det.get(vid, ("", 0, ""))
             kind, sl = extract(title, desc, sec, ch["name"])
             st[kind] = st.get(kind, 0) + 1
             if kind == "예배":
@@ -555,13 +601,13 @@ def collect_channel(key, ch, done, old_songs, latest, pending):
 
     stats, v_rows, ch_songs = {}, [], []
     for vid, title, pub in targets:
-        desc, sec = details.get(vid, ("", 0))
+        desc, sec, embed = details.get(vid, ("", 0, ""))
         kind, songs = extract(title, desc, sec, ch["name"])
         stats[kind] = stats.get(kind, 0) + 1
         v_rows.append({"날짜": pub, "채널": ch["name"], "유형": kind, "제목": title, "길이(분)": round(sec / 60, 1),
-                       "곡수": len(songs), "영상ID": vid, "URL": f"https://youtu.be/{vid}", "설명란": desc})
+                       "곡수": len(songs), "영상ID": vid, "URL": f"https://youtu.be/{vid}", "임베드": embed, "설명란": desc})
         for n, (t, s) in enumerate(songs, 1):
-            ch_songs.append(song_row(pub, ch["name"], kind, n, t, s, vid, title))
+            ch_songs.append(song_row(pub, ch["name"], kind, n, t, s, vid, title, embed))
     mark_counted(ch_songs, [r for r in old_songs if r["채널"] == ch["name"]] + ch_songs)
     summary = ", ".join(f"{k} {v}" for k, v in sorted(stats.items(), key=lambda x: -x[1])) or "새 영상 없음"
     print(f"{ch['name']}: {summary}" + (" (상한 도달, 다음 실행에서 이어받음)" if capped else ""))
@@ -587,6 +633,8 @@ def main():
     if "--screen" in sys.argv or "--screen-new" in sys.argv:
         return screen(key, channels)
 
+    backfill_embed(key)
+
     latest = {}                                   # 채널별 이미 수집한 가장 최근 날짜
     for r in read_csv(VIDEOS_CSV):
         if r["날짜"] > latest.get(r["채널"], ""):
@@ -608,9 +656,9 @@ def main():
     with open(BACKFILL_CSV, "w", newline="", encoding="utf-8-sig") as f:
         f.write("name\n" + "".join(n + "\n" for n in sorted(pending)))
     if v_rows:
-        append_csv(VIDEOS_CSV, v_rows, list(v_rows[0].keys()))
+        append_csv(VIDEOS_CSV, v_rows, VIDEO_FIELDS)
     if s_rows:
-        append_csv(SONGS_CSV, s_rows, list(s_rows[0].keys()))
+        append_csv(SONGS_CSV, s_rows, SONG_FIELDS)
     print(f"완료: 영상 {len(v_rows)}행, 곡 {len(s_rows)}행 추가")
     print("※ 유형 판정이 틀린 영상은 setlist_videos.csv 에서 확인 후 알려주면 규칙 보정")
 
