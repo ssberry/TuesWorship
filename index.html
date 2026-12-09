@@ -32,6 +32,7 @@
   .toprow { display:flex; gap:6px; align-items:stretch; }
   .toprow .title { flex:1; align-self:center; font-size:17px; font-weight:700; }
   .toprow .icon { height:40px; }
+  .toprow .reslink { width:auto; padding:0 12px; font-size:14px; font-weight:600; text-decoration:none; color:var(--acc); }
   .tabs { display:flex; gap:6px; margin-top:8px; }
   #finder[hidden] { display:none; }
   .icon { flex:none; width:40px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line);
@@ -110,6 +111,7 @@
     <header class="bar">
       <div class="toprow">
         <div class="title">화요모임팀 찬양DB</div>
+        <a class="icon reslink" href="results.html" aria-label="결과 보기">결과</a>
         <button class="icon" id="searchbtn" aria-label="곡 검색" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
         </button>
