@@ -93,7 +93,7 @@ function drawDist() {
     const c = el("div", "col" + (only && only !== t.id ? " off" : ""));
     c.append(el("div", "n", counts[i]));
     const b = el("div", "bar"); b.style.background = t.color; b.style.height = (100 * counts[i] / max) + "%";
-    c.append(b, el("div", "lab", `${t.id}단계\n${t.name}`.replace("\n", " ")));
+    c.append(b, el("div", "lab", `${t.id}단계`));
     c.onclick = () => { only = only === t.id ? null : t.id; draw(); };
     d.append(c);
   });
@@ -140,7 +140,7 @@ function drawGroups() {
     any = true;
     const sec = el("div", "grp");
     const h = el("h2"); const dot = el("span", "dot"); dot.style.background = t.color;
-    h.append(dot, document.createTextNode(`${t.id}단계 · ${t.name} (${t.range}점) — ${list.length}곡`));
+    h.append(dot, document.createTextNode(`${t.id}단계 (${t.range}점) — ${list.length}곡`));
     sec.append(h); fill(sec, list, "t" + t.id); g.append(sec);
   });
   if (!only) {
