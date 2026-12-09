@@ -6,3 +6,4 @@
 필요한 저장소 Secrets
 - `SUPABASE_DB_URL`: Supabase → Connect → **Session pooler** 연결 문자열 (비밀번호 포함)
 - `ADMIN_PASSWORD` (선택): 관리자 페이지 비밀번호. 바꾸면 다음 실행 때 반영
+
