@@ -23,6 +23,18 @@
   .bar > div { height:100%; background:var(--g); }
   .meta { font-size:12px; color:var(--mute); display:flex; justify-content:space-between; }
   .sub { color:var(--mute); font-size:13px; margin:12px 0 0; }
+  .row { cursor:pointer; }
+  .row.on { border-color:var(--acc); }
+  .detail { margin-top:10px; border-top:1px solid var(--line); padding-top:10px; cursor:default; }
+  .seg { display:flex; gap:6px; }
+  .seg button { flex:1; margin:0; padding:8px 0; font-size:13px; font-weight:600; background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .seg button.on[data-v="2"] { background:var(--g); color:#fff; border-color:var(--g); }
+  .seg button.on[data-v="1"] { background:#c58a12; color:#fff; border-color:#c58a12; }
+  .seg button.on[data-v="0"] { background:var(--bad); color:#fff; border-color:var(--bad); }
+  .songs { list-style:none; padding:0; margin:8px 0 0; max-height:50vh; overflow:auto; }
+  .songs li { display:flex; justify-content:space-between; gap:8px; padding:7px 2px; border-bottom:1px solid var(--line); font-size:14px; }
+  .songs li a { flex:none; color:var(--acc); text-decoration:none; font-size:13px; }
+  .hint { color:var(--mute); font-size:12px; margin-top:4px; }
 </style>
 </head>
 <body>
@@ -70,10 +82,51 @@ async function load() {
     const bar = el("div", "bar"), f = el("div"); f.style.width = Math.min(100, pct) + "%"; bar.append(f);
     const meta = el("div", "meta");
     meta.append(el("span", null, `1단계 ${r.stage1_done} / ${total}곡 · 전체 ${r.answered}곡`), el("span", null, ago(r.last_at)));
-    box.append(top, bar, meta); list.append(box);
+    box.append(top, bar, meta);
+    box.onclick = e => { if (!e.target.closest(".detail")) toggleDetail(box, r.name); };
+    list.append(box);
   });
   if (!data.length) list.append(el("p", "sub", "아직 응답자가 없습니다."));
+  else list.prepend(el("p", "hint", "이름을 누르면 그 사람이 고른 답변별 곡 목록이 나옵니다."));
 }
+// 이름을 누르면 그 사람의 답변을 잘 안다 / 알긴 안다 / 모른다 로 나눠 보여 준다
+const LV = [["2", "잘 안다"], ["1", "알긴 안다"], ["0", "모른다"]];
+async function toggleDetail(box, name) {
+  const old = box.querySelector(".detail");
+  document.querySelectorAll(".row.on").forEach(x => { x.classList.remove("on"); x.querySelector(".detail")?.remove(); });
+  if (old) return;
+  box.classList.add("on");
+  const d = el("div", "detail", "불러오는 중…"); box.append(d);
+  const { data, error } = await sb.rpc("ws_admin_answers", { p_pw: pw, p_name: name });
+  d.textContent = "";
+  if (error) {
+    d.append(el("p", "sub", /function|does not exist/.test(error.message) ?
+      "답변 보기 기능이 아직 설치되지 않았습니다 (supabase/admin_answers.sql 실행 필요)." : "불러오기 실패"));
+    return;
+  }
+  const by = { "2": [], "1": [], "0": [] };
+  data.forEach(r => by[String(r.level)].push(r));
+  const seg = el("div", "seg"), ul = el("ul", "songs");
+  const show = v => {
+    seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+    ul.textContent = "";
+    if (!by[v].length) { ul.append(el("li", null, "없음")); return; }
+    by[v].forEach(r => {
+      const li = el("li"); li.append(el("span", null, r.title));
+      if (r.youtube_url && /^https:\/\//.test(r.youtube_url)) {
+        const a = el("a", null, "듣기"); a.href = r.youtube_url.replace(/[?&]e=0$/, ""); a.target = "_blank"; a.rel = "noopener"; li.append(a);
+      }
+      ul.append(li);
+    });
+  };
+  LV.forEach(([v, label]) => {
+    const b = el("button", null, `${label} ${by[v].length}`); b.dataset.v = v;
+    b.onclick = e => { e.stopPropagation(); show(v); }; seg.append(b);
+  });
+  d.append(seg, ul);
+  show(by["0"].length ? "0" : by["1"].length ? "1" : "2");   // 모르는 곡이 있으면 그것부터
+}
+
 $("go").onclick = () => { pw = $("pw").value; load(); };
 $("pw").addEventListener("keydown", e => { if (e.key === "Enter") { pw = $("pw").value; load(); } });
 $("reload").onclick = load;
