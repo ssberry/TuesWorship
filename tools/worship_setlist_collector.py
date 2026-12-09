@@ -58,7 +58,8 @@ JUNK_LINE = re.compile(r"(ccli|라이선스|라이센스|저작권|copyright|htt
                        r"\bpart\s*\d|연속\s*재생|확인해|spanish|스페인어|영어\s*버전|behind|"
                        r"recap|\bsession\b|설명회|teaser|아웃리치|묵상|오픈\s*예배|부흥회|세미나|강의|\bvol\.?\s*\d|\.co\.kr|\.com\b|"
                        r"^(후렴|코러스|찬송가|입례|verse|chorus|bridge|eng|kor|welove.*)$|^[가-힣]{2,4}\s*(사|곡|작사|작곡|사곡)$|"
-                       r"식사|세션|쉬는\s*시간|등록|접수|interview|conference|번역|컨퍼런스)", re.I)
+                       r"식사|세션|쉬는\s*시간|등록|접수|interview|conference|번역|컨퍼런스|광고|기도\s*부탁|소개$|티셔츠|클래스|인터뷰|^●|"
+                       r"^live\s*worship$|^(뉴젠|마커스\s*워십|어노인팅|예람|팀룩|브리지\s*임팩트|위러브|제이어스|아가파오|아이자야))", re.I)
 NON_SONG_TAG = re.compile(r"^\s*\[(광고|공지|말씀|설교|기도|중보|대표기도|축도|환영|안내|나눔|간증|영상|특강)[^\]]*\]")
 INSTRUMENT = re.compile(r"(e\.?\s?bass|e\.?\s?guitar|a\.?\s?guitar|aux\s*keys|drums?\b|piano\b|keys\b|inst\b|inst\.|\bMR\b|연주|반주|커버|cover|튜토리얼|tutorial|강좌|레슨|lesson)", re.I)
 TAG_WORDS = r"(?:헌금|봉헌|축복|결단|파송|특송|입례|찬양|응답|초청|경배|송영|폐회|개회)"
@@ -249,6 +250,7 @@ def clean_title(t):
     t = re.sub(r"\s*\([^)]*$", "", t)                                   # 닫히지 않은 괄호 꼬리: 곡명 (어노인팅 5집
     t = re.sub(r"\s*[\[(]?\d{1,2}:\d{2}(?::\d{2})?\s*~?\s*[\])]?", " ", t)      # 곡명 (26:50) / 06:55 / (10:56~)
     t = re.sub(r"[,\s]*worship\s*leader[.:]?.*$", "", t, flags=re.I)
+    t = re.sub(r"\s*\|?\s*\bby\s+" + CHANNEL_WORDS + r".*$", "", t, flags=re.I)       # 곡명 | By 아이자야 씩스티원
     t = re.sub(r"\s*숨겨진\s*악기와\s*음색", "", t)
     t = re.sub(r"\s*\((?:reprise|rock\s*version|acoustic[^)]*|psalm[^)]*|[^)]*:\d+[^)]*)\)\s*$", "", t, flags=re.I)
     t = re.sub(r"\s{2,}", " ", t)
@@ -318,7 +320,10 @@ def parse_setlist(desc, channel_names=()):
     return []
 
 
-CHANNEL_WORDS = r"(제이어스|j-?us\b|마커스\s*워십|markers|피아\s*워십|f\.?i\.?a|화요모임|예수전도단|ywam|어노인팅|anointing|live\s*worship|워십|worship)"
+CHANNEL_WORDS = (r"(제이어스|j-?us\b|마커스\s*워십|markers|피아\s*워십|f\.?i\.?a\b|화요모임|예수전도단|ywam|어노인팅|anointing|"
+                 r"아이자야\s*씩스티원|isaiah\s*6\s*ty\s*one|위러브|welove|예람|yeram|팀룩|team\s*luke|뉴젠|뉴제너레이션|newgen|"
+                 r"레위지파|리바이츠|levites|브리지\s*임팩트|bridge\s*impact|아가파오|agapao|캠퍼스\s*워십|campus\s*worship|디사이플스|"
+                 r"live\s*worship|워십|worship)")
 
 
 def song_from_title(title, channel_name):
@@ -326,6 +331,7 @@ def song_from_title(title, channel_name):
     if "?" in title:
         return ""
     t = EMOJI.sub("", title)
+    t = re.sub(r"\s+by\s+" + CHANNEL_WORDS + r".*$", "", t, flags=re.I)           # God is Here by Isaiah 6tyOne
     t = re.sub(r"[\[【<〈].*?[\]】>〉]", " ", t)
     t = re.sub(r"#\S+", " ", t)
     t = re.sub(r"^\s*\d{1,2}\s*[._]\s*", "", t)
@@ -333,7 +339,8 @@ def song_from_title(title, channel_name):
     junk = re.compile(rf"({CHANNEL_WORDS}|{re.escape(channel_name)}|인도|leader|vocal|보컬|연주|official|\bmv\b|m/v|lyric|가사|"
                       r"audio|\bsub\b|\d{4}|\d+집|세미나|캠프|집회|버전|ver\b)", re.I)
     parts = [re.sub(r"\([^)]*\)", "", p).strip() for p in parts]      # (Official) 등 괄호는 판정 전에 제거
-    cands = [p for p in parts if p and not junk.search(p)]
+    ch_key = norm(channel_name)                                       # 띄어쓰기가 달라도 채널 이름이면 곡명이 아님
+    cands = [p for p in parts if p and not junk.search(p) and not (ch_key and ch_key in norm(p))]
     han = [p for p in cands if re.search(r"[가-힣]", p)]
     s = (han or cands or [""])[0]
     s = re.sub(r"\([^)]*\)", "", s)
