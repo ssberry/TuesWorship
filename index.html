@@ -194,7 +194,7 @@ async function enter() {
   if (list.error || mine.error) { toast("불러오기 실패. 새로고침해 주세요."); return; }
   const m = me.data[0];
   $("me").textContent = m.name;
-  songs = list.data;
+  songs = list.data.filter(s => s.sort_order < 200000);     // 200000 이상은 숨긴 곡(찬송가)
   answers = new Map(mine.data.map(r => [r.song_id, r.level]));
   show("main"); render(true);
 }

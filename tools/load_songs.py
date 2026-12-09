@@ -6,6 +6,7 @@ data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실�
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 페이지 안에서 재생되는 영상 먼저, 그 안에서 단곡(최신) > 예배 타임스탬프(최신) > 앨범 > 연주
 - 채널 단계 (channels.csv enabled): Y = 기본 곡, 2 = 추가 곡(sort_order 100000 이상, 기본 곡을 다 한 사람에게만 보임)
+- 찬송가(data/hymns.csv 와 제목이 같은 곡, 예외는 hymn_overrides.csv)는 sort_order 200000 이상으로 두어 화면에서 숨긴다
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
   · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
   · 목록에서 빠진 곡은 응답이 하나도 없을 때만 삭제
@@ -48,6 +49,47 @@ def load_titles():
         return {}
     with open(TITLES, encoding="utf-8-sig") as f:
         return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
+
+
+HIDDEN_BASE = 200000      # sort_order 가 이 값 이상이면 설문·결과에 보이지 않음 (찬송가)
+HYMNS = "data/hymns.csv"
+HYMN_OVERRIDES = "data/hymn_overrides.csv"
+
+
+def _near(a, b):
+    """글자 하나 차이 (오타·조사)"""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    s, l = (a, b) if len(a) < len(b) else (b, a)
+    return any(l[:i] + l[i + 1:] == s for i in range(len(l)))
+
+
+def hymn_checker(alias):
+    """곡 키가 찬송가인지 판정하는 함수를 돌려준다. 찬송가 목록과 제목이 같거나(7자 이상은 앞부분·한 글자 차이 포함) 예외 파일에 Y."""
+    res = lambda k: alias.get(k, k)
+    hk = set()
+    if os.path.exists(HYMNS):
+        with open(HYMNS, encoding="utf-8-sig") as f:
+            for r in csv.reader(f):
+                if len(r) >= 2 and not r[0].startswith("#"):
+                    hk |= {norm(r[1]), res(norm(r[1]))}
+    force = {}
+    if os.path.exists(HYMN_OVERRIDES):
+        with open(HYMN_OVERRIDES, encoding="utf-8-sig") as f:
+            for r in csv.reader(f):
+                if len(r) >= 2 and not r[0].startswith("#"):
+                    force[norm(r[0])] = force[res(norm(r[0]))] = r[1].strip().upper() == "Y"
+    long_hk = [h for h in hk if len(h) >= 7]
+
+    def is_hymn(k):
+        if k in force:
+            return force[k]
+        if k in hk:
+            return True
+        return len(k) >= 7 and any(k.startswith(h) or h.startswith(k) or _near(k, h) for h in long_hk)
+    return is_hymn
 
 
 STAGE2_BASE = 100000      # sort_order 가 이 값 이상이면 '추가 곡' (기본 곡을 모두 답한 사람에게만 보임)
@@ -101,18 +143,17 @@ def build(alias=None):
     for k, s in songs.items():
         c = s["own"] or s["all"]
         s["title"], s["key"] = fixed.get(k) or sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
-    out, seen = [], set()
-    order = sorted(songs.values(), key=lambda s: (s["key"] not in keys1, -s["count"], s["title"]))
-    n1 = 0
-    for s in order:
+    is_hymn = hymn_checker(alias)
+    tier = lambda s: 2 if is_hymn(s["key"]) else (1 if s["key"] not in keys1 else 0)   # 0 기본, 1 추가, 2 숨김(찬송가)
+    out, seen, n = [], set(), [0, 0, 0]
+    for s in sorted(songs.values(), key=lambda s: (tier(s), -s["count"], s["title"])):
         if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지
             continue
         seen.add(s["title"])
-        stage2 = s["key"] not in keys1
-        n1 += not stage2
+        t = tier(s)
+        n[t] += 1
         out.append({"key": s["key"], "title": s["title"], "play_count": s["count"],
-                    "youtube_url": link_url(s["link"]),
-                    "sort_order": (STAGE2_BASE + len(out) - n1 + 1) if stage2 else n1})
+                    "youtube_url": link_url(s["link"]), "sort_order": (0, STAGE2_BASE, HIDDEN_BASE)[t] + n[t]})
     return out
 
 
@@ -239,8 +280,9 @@ def main():
     songs = build(alias)
     stat = sync(Db(url, key), songs, alias)
     top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:10])
-    n2 = sum(1 for x in songs if x["sort_order"] >= STAGE2_BASE)
-    print(f"::notice title=곡 적재::기본 {len(songs) - n2}곡 + 추가 {n2}곡 / 상위 10: {top}")
+    n3 = sum(1 for x in songs if x["sort_order"] >= HIDDEN_BASE)
+    n2 = sum(1 for x in songs if STAGE2_BASE <= x["sort_order"] < HIDDEN_BASE)
+    print(f"::notice title=곡 적재::기본 {len(songs) - n2 - n3}곡 + 추가 {n2}곡 + 숨김(찬송가) {n3}곡 / 상위 10: {top}")
     print("::notice title=곡 정리::" + ", ".join(f"{k} {v}" for k, v in stat.items()))
 
 

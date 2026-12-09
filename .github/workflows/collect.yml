@@ -10,6 +10,8 @@ on:
       - "data/channels.csv"
       - "data/aliases.csv"
       - "data/titles.csv"
+      - "data/hymns.csv"
+      - "data/hymn_overrides.csv"
       - "tools/**"
       - ".github/workflows/collect.yml"
 
