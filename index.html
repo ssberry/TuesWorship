@@ -30,7 +30,10 @@
   .prog > div { height:100%; background:var(--g2); width:0; transition:width .3s; }
   .progtxt { font-size:13px; color:var(--mute); display:flex; justify-content:space-between; }
   .toprow { display:flex; gap:6px; align-items:stretch; }
-  .tabs { display:flex; gap:6px; flex:1; }
+  .toprow .title { flex:1; align-self:center; font-size:17px; font-weight:700; }
+  .toprow .icon { height:40px; }
+  .tabs { display:flex; gap:6px; margin-top:8px; }
+  #finder[hidden] { display:none; }
   .icon { flex:none; width:40px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line);
           background:#fff; border-radius:8px; color:var(--ink); font-size:16px; padding:0; }
   .icon.on { background:var(--ink); color:#fff; border-color:var(--ink); }
@@ -106,11 +109,7 @@
   <section id="main" hidden>
     <header class="bar">
       <div class="toprow">
-        <div class="tabs">
-          <button data-f="todo" class="on">안 한 곡</button>
-          <button data-f="done">한 곡</button>
-          <button data-f="all">전체</button>
-        </div>
+        <div class="title">화요모임팀 찬양DB</div>
         <button class="icon" id="searchbtn" aria-label="곡 검색" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
         </button>
@@ -118,7 +117,14 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 1 1 3.9 2.3c-.9.5-1.4 1.1-1.4 2.1"/><path d="M12 17.2v.1"/></svg>
         </button>
       </div>
-      <input id="q" type="search" placeholder="곡 제목 검색" hidden>
+      <div id="finder" hidden>
+        <input id="q" type="search" placeholder="곡 제목 검색">
+        <div class="tabs">
+          <button data-f="todo" class="on">안 한 곡</button>
+          <button data-f="done">한 곡</button>
+          <button data-f="all">전체</button>
+        </div>
+      </div>
       <div class="prog"><div id="progbar"></div></div>
       <div class="progtxt"><span id="progtxt"></span><span id="savestate">저장됨</span></div>
       <div class="who"><span id="me"></span><a href="#" id="logout">다른 사람으로</a></div>
@@ -413,13 +419,18 @@ $("pin").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 $("more").onclick = () => { shown += PAGE; render(false); };
 $("q").addEventListener("input", () => render(true));
 // 검색: 돋보기를 누르면 입력창이 나오고, 다시 누르면 지우고 들어간다
+// 돋보기: 검색창과 안 한 곡/한 곡/전체 탭을 펼친다. 닫으면 검색어를 지우고 '안 한 곡'으로 돌아간다.
 $("searchbtn").onclick = () => {
-  const q = $("q"), open = q.hidden;
-  q.hidden = !open;
+  const f = $("finder"), open = f.hidden;
+  f.hidden = !open;
   $("searchbtn").classList.toggle("on", open);
   $("searchbtn").setAttribute("aria-expanded", String(open));
-  if (open) q.focus();
-  else if (q.value) { q.value = ""; render(true); }
+  if (open) { $("q").focus(); return; }
+  const changed = $("q").value || filter !== "todo";
+  $("q").value = "";
+  filter = "todo";
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x.dataset.f === "todo"));
+  if (changed) render(true);
 };
 
 // 물음표: 수집 대상 찬양팀 (저장소의 채널 목록을 그대로 읽어 온다)
