@@ -35,6 +35,17 @@
   .songs li { display:flex; justify-content:space-between; gap:8px; padding:7px 2px; border-bottom:1px solid var(--line); font-size:14px; }
   .songs li a { flex:none; color:var(--acc); text-decoration:none; font-size:13px; }
   .hint { color:var(--mute); font-size:12px; margin-top:4px; }
+  .h2 { font-size:16px; margin:22px 0 8px; }
+  select { width:100%; font-size:15px; padding:9px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .team { padding:10px 0; border-bottom:1px solid var(--line); }
+  .team:last-child { border-bottom:0; }
+  .tt { display:flex; justify-content:space-between; font-size:14px; }
+  .tt b { font-weight:600; }
+  .tt span { color:var(--mute); font-size:12px; }
+  .stack { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--line); margin:6px 0 4px; }
+  .stack i { display:block; height:100%; }
+  .pct { display:flex; gap:10px; font-size:12px; color:var(--mute); }
+  .pct em { font-style:normal; font-weight:600; }
 </style>
 </head>
 <body>
@@ -48,6 +59,12 @@
   <div id="out" hidden>
     <p class="sub" id="sum"></p>
     <div id="list"></div>
+    <h2 class="h2">찬양팀별 선택 비율</h2>
+    <div class="box">
+      <select id="who"><option value="">전체 인원</option></select>
+      <p class="hint">그 찬양팀 영상에서 나온 곡에 대한 답변 비율입니다. 여러 팀에서 나온 곡은 각 팀에 모두 셉니다.</p>
+      <div id="teams"></div>
+    </div>
     <button id="reload">새로고침</button>
   </div>
 </div>
@@ -86,6 +103,12 @@ async function load() {
     box.onclick = e => { if (!e.target.closest(".detail")) toggleDetail(box, r.name); };
     list.append(box);
   });
+  people = data.map(r => r.name);
+  const sel = $("who"), cur = sel.value;
+  sel.length = 1;
+  people.forEach(n => { const o = el("option", null, n); o.value = n; sel.append(o); });
+  sel.value = people.includes(cur) ? cur : "";
+  drawTeams();
   if (!data.length) list.append(el("p", "sub", "아직 응답자가 없습니다."));
   else list.prepend(el("p", "hint", "이름을 누르면 그 사람이 고른 답변별 곡 목록이 나옵니다."));
 }
@@ -127,9 +150,55 @@ async function toggleDetail(box, name) {
   show(by["0"].length ? "0" : by["1"].length ? "1" : "2");   // 모르는 곡이 있으면 그것부터
 }
 
+// ── 찬양팀별 선택 비율 ──
+let people = [], songTeams = null;
+const answerCache = {};
+async function answersOf(name) {
+  if (!answerCache[name]) {
+    const { data, error } = await sb.rpc("ws_admin_answers", { p_pw: pw, p_name: name });
+    if (error) throw error;
+    answerCache[name] = data;
+  }
+  return answerCache[name];
+}
+async function drawTeams() {
+  const box = $("teams"); box.textContent = "불러오는 중…";
+  try {
+    if (!songTeams) songTeams = await (await fetch("data/song_channels.json", { cache: "no-cache" })).json();
+    const who = $("who").value, names = who ? [who] : people;
+    const all = (await Promise.all(names.map(answersOf))).flat();
+    const agg = {};
+    all.forEach(a => (songTeams[a.title] || []).forEach(t => {
+      const g = agg[t] = agg[t] || [0, 0, 0];
+      g[2 - a.level]++;                                 // [잘 안다, 알긴 안다, 모른다]
+    }));
+    const rows = Object.entries(agg).map(([t, g]) => ({ t, g, n: g[0] + g[1] + g[2] }))
+      .sort((a, b) => (b.g[0] + b.g[1] * .5) / b.n - (a.g[0] + a.g[1] * .5) / a.n || b.n - a.n);
+    box.textContent = "";
+    if (!rows.length) { box.append(el("p", "sub", "아직 답변이 없습니다.")); return; }
+    const C = ["var(--g)", "#c58a12", "var(--bad)"], L = ["잘 안다", "알긴 안다", "모른다"];
+    rows.forEach(({ t, g, n }) => {
+      const d = el("div", "team"), top = el("div", "tt");
+      top.append(el("b", null, t), el("span", null, `답변 ${n}개`));
+      const st = el("div", "stack"), pc = el("div", "pct");
+      g.forEach((v, i) => {
+        const p = Math.round(100 * v / n);
+        const seg = el("i"); seg.style.width = (100 * v / n) + "%"; seg.style.background = C[i]; st.append(seg);
+        const s = el("span"); s.append(document.createTextNode(L[i] + " ")); s.append(el("em", null, p + "%")); pc.append(s);
+      });
+      d.append(top, st, pc); box.append(d);
+    });
+  } catch (e) {
+    box.textContent = "";
+    box.append(el("p", "sub", /function|does not exist/.test(e.message || "") ?
+      "답변 보기 기능이 아직 설치되지 않았습니다 (DB 적용 필요)." : "불러오기 실패"));
+  }
+}
+$("who").onchange = drawTeams;
+
 $("go").onclick = () => { pw = $("pw").value; load(); };
 $("pw").addEventListener("keydown", e => { if (e.key === "Enter") { pw = $("pw").value; load(); } });
-$("reload").onclick = load;
+$("reload").onclick = () => { Object.keys(answerCache).forEach(k => delete answerCache[k]); load(); };
 </script>
 </body>
 </html>

@@ -280,9 +280,26 @@ def sync(db, songs, alias):
             "옮긴 응답": len(moved), "삭제": len(gone), "응답 있어 숨김": len(stale)}
 
 
+SONG_CHANNELS = "data/song_channels.json"
+
+
+def write_song_channels(songs, alias):
+    """관리자 페이지의 '찬양팀별 선택 비율'용: 곡 제목 -> 그 곡이 나온 찬양팀 목록 (숨김 곡 제외)"""
+    stage_of = channel_stages()
+    with open(SONGS, encoding="utf-8-sig") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("정규화") and r["채널"] in stage_of]
+    by_key = defaultdict(set)
+    for r in rows:
+        by_key[alias.get(r["정규화"], r["정규화"])].add(r["채널"])
+    out = {s["title"]: sorted(by_key.get(s["key"], ())) for s in songs if s["sort_order"] < HIDDEN_BASE}
+    with open(SONG_CHANNELS, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    print(f"찬양팀 매핑 저장: {len(out)}곡")
+
+
 def main():
     url, key = os.environ.get("SUPABASE_URL"), os.environ.get("SUPABASE_SECRET_KEY")
-    if not (url and key):
+    if not (url and key) and "--channels-json" not in sys.argv:
         print("::warning::SUPABASE_URL / SUPABASE_SECRET_KEY 가 없어 적재를 건너뜁니다.")
         return
     if not os.path.exists(SONGS):
@@ -290,6 +307,8 @@ def main():
         return
     alias = load_aliases()
     songs = build(alias)
+    if "--channels-json" in sys.argv:            # DB 없이 매핑 파일만 만든다 (수집 워크플로에서 커밋 전에 실행)
+        return write_song_channels(songs, alias)
     stat = sync(Db(url, key), songs, alias)
     top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:5])
     cnt = Counter(min(x["sort_order"] // STAGE_SIZE, len(STAGES)) for x in songs)
