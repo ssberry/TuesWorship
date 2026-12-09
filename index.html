@@ -203,9 +203,25 @@ async function enter() {
   if (list.error || mine.error) { toast("불러오기 실패. 새로고침해 주세요."); return; }
   const m = me.data[0];
   $("me").textContent = m.name;
-  songs = list.data.filter(s => s.sort_order < HIDDEN);     // 숨긴 곡(찬송가)은 아예 불러오지 않은 것처럼 뺀다
+  songs = shuffleWithinStage(list.data.filter(s => s.sort_order < HIDDEN), token);   // 숨긴 곡(찬송가)은 뺀다
   answers = new Map(mine.data.map(r => [r.song_id, r.level]));
   show("main"); render(true);
+}
+
+// 단계 안에서 곡 순서를 섞는다. 사람마다 다르게 섞되, 같은 사람은 다시 들어와도 같은 순서가 되도록
+// 그 사람의 토큰과 곡 번호로 정해지는 값으로 정렬한다.
+function seededKey(seed, id) {
+  let h = 2166136261 >>> 0;
+  const str = seed + ":" + id;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0; h ^= h >>> 15;
+  return h >>> 0;
+}
+function shuffleWithinStage(list, seed) {
+  return list
+    .map(s => ({ s, st: Math.floor(s.sort_order / 100000), k: seededKey(seed, s.id) }))
+    .sort((a, b) => a.st - b.st || a.k - b.k)
+    .map(x => x.s);
 }
 
 function show(which) { $("start").hidden = which !== "start"; $("main").hidden = which !== "main"; }
