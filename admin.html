@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>관리자 · 응답 진도</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1d1d1b; --mute:#77756f; --line:#e4e2dc; --g:#1f7a4d; --acc:#2c4f8a; --bad:#b4473a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:19px; margin:8px 0 12px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  input { width:100%; font-size:16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+  button { width:100%; margin-top:10px; padding:11px; font-size:15px; font-weight:600; border:0; border-radius:8px; background:var(--acc); color:#fff; }
+  .err { color:var(--bad); font-size:14px; margin-top:8px; min-height:1em; }
+  .row { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:8px; }
+  .top { display:flex; justify-content:space-between; align-items:baseline; }
+  .n { font-weight:700; font-size:16px; }
+  .p { font-variant-numeric:tabular-nums; font-weight:700; }
+  .bar { height:8px; background:var(--line); border-radius:4px; margin:8px 0 6px; overflow:hidden; }
+  .bar > div { height:100%; background:var(--g); }
+  .meta { font-size:12px; color:var(--mute); display:flex; justify-content:space-between; }
+  .sub { color:var(--mute); font-size:13px; margin:12px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>응답 진도 (관리자)</h1>
+  <div class="box" id="login">
+    <input id="pw" type="password" placeholder="관리자 비밀번호" autocomplete="current-password">
+    <button id="go">보기</button>
+    <div class="err" id="err"></div>
+  </div>
+  <div id="out" hidden>
+    <p class="sub" id="sum"></p>
+    <div id="list"></div>
+    <button id="reload">새로고침</button>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const sb = supabase.createClient("https://hltgpfjqdtvmmitococf.supabase.co", "sb_publishable_ULHgOEfz6xFfcDcViarAeQ_9176S5Nt",
+  { auth: { persistSession: false } });
+const $ = id => document.getElementById(id);
+let pw = "";
+function el(t, c, x) { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+function ago(t) {
+  if (!t) return "아직 응답 없음";
+  const m = Math.round((Date.now() - new Date(t)) / 60000);
+  return m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`;
+}
+async function load() {
+  $("err").textContent = "";
+  const { data, error } = await sb.rpc("ws_admin_progress", { p_pw: pw });
+  if (error) {
+    $("err").textContent = /BAD_PW/.test(error.message) ? "비밀번호가 맞지 않습니다." :
+      /function|does not exist|404/.test(error.message + error.code) ? "관리자 기능이 아직 설치되지 않았습니다 (supabase/admin.sql 실행 필요)." : "불러오기 실패";
+    $("out").hidden = true; $("login").hidden = false; return;
+  }
+  $("login").hidden = true; $("out").hidden = false;
+  const list = $("list"); list.textContent = "";
+  const total = data.length ? data[0].stage1_total : 0;
+  $("sum").textContent = `응답자 ${data.length}명 · 1단계 ${total}곡 기준`;
+  data.forEach(r => {
+    const pct = total ? Math.round(100 * r.stage1_done / total) : 0;
+    const box = el("div", "row"), top = el("div", "top");
+    top.append(el("span", "n", r.name), el("span", "p", `${pct}%`));
+    const bar = el("div", "bar"), f = el("div"); f.style.width = Math.min(100, pct) + "%"; bar.append(f);
+    const meta = el("div", "meta");
+    meta.append(el("span", null, `1단계 ${r.stage1_done} / ${total}곡 · 전체 ${r.answered}곡`), el("span", null, ago(r.last_at)));
+    box.append(top, bar, meta); list.append(box);
+  });
+  if (!data.length) list.append(el("p", "sub", "아직 응답자가 없습니다."));
+}
+$("go").onclick = () => { pw = $("pw").value; load(); };
+$("pw").addEventListener("keydown", e => { if (e.key === "Enter") { pw = $("pw").value; load(); } });
+$("reload").onclick = load;
+</script>
+</body>
+</html>
