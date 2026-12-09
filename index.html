@@ -127,7 +127,8 @@
     <div class="sheet" id="help" hidden>
       <div class="sheetbox" role="dialog" aria-labelledby="helptitle">
         <div class="sheethead"><b id="helptitle">수집 대상 찬양팀</b><button class="icon" id="helpclose" aria-label="닫기">✕</button></div>
-        <p class="sheetsub">아래 유튜브 채널의 예배·찬양 영상에서 곡을 모았습니다. 매주 자동으로 새 곡이 추가됩니다.</p>
+        <p class="sheetsub">아래 유튜브 채널의 예배·찬양 영상에서 곡을 모았습니다. 매주 자동으로 새 곡이 추가됩니다.<br>
+          곡은 차례로 열립니다: ① 찬양팀이 2회 이상 부른 곡 → ② 1회 부른 곡 → ③ 음원·연주만 있는 곡 → ④ 교회 채널 곡. 찬송가는 뺐습니다.</p>
         <div id="teams">불러오는 중…</div>
       </div>
     </div>
@@ -194,24 +195,35 @@ async function enter() {
   if (list.error || mine.error) { toast("불러오기 실패. 새로고침해 주세요."); return; }
   const m = me.data[0];
   $("me").textContent = m.name;
-  songs = list.data.filter(s => s.sort_order < 200000);     // 200000 이상은 숨긴 곡(찬송가)
+  songs = list.data.filter(s => s.sort_order < HIDDEN);     // 숨긴 곡(찬송가)은 아예 불러오지 않은 것처럼 뺀다
   answers = new Map(mine.data.map(r => [r.song_id, r.level]));
   show("main"); render(true);
 }
 
 function show(which) { $("start").hidden = which !== "start"; $("main").hidden = which !== "main"; }
 
-// 곡은 두 묶음: 기본 곡(찬양팀)과 추가 곡. 추가 곡은 기본 곡에 모두 답한 사람에게만 보인다.
-const STAGE2 = 100000;
-const isExtra = s => s.sort_order >= STAGE2;
-const coreDone = () => songs.every(s => isExtra(s) || answers.has(s.id));
+// 곡은 단계별로 차례로 열린다: 1 많이 부른 곡(2회 이상) → 2 한 번 부른 곡 → 3 음원·연주만 있는 곡 → 4 교회 채널 곡.
+// sort_order 의 10만 자리가 단계. 앞 단계를 모두 답해야 다음 단계가 보인다.
+const STAGE_SIZE = 100000, HIDDEN = 900000;
+const stageOf = s => Math.floor(s.sort_order / STAGE_SIZE);
+function openStage() {                       // 아직 안 한 곡이 남아 있는 가장 앞 단계
+  let open = 0, last = 0;
+  for (const s of songs) {
+    const k = stageOf(s);
+    if (k > last) last = k;
+  }
+  for (open = 0; open < last; open++) {
+    if (songs.some(s => stageOf(s) === open && !answers.has(s.id))) break;
+  }
+  return open;
+}
 
 function visible() {
   const q = $("q").value.trim().toLowerCase();
-  const open = coreDone();
+  const open = openStage();
   return songs.filter(s => {
     const has = answers.has(s.id);
-    if (isExtra(s) && !open && !has) return false;
+    if (stageOf(s) > open && !has) return false;
     if (filter === "todo" && has) return false;
     if (filter === "done" && !has) return false;
     return !q || s.title.toLowerCase().includes(q);
@@ -219,13 +231,11 @@ function visible() {
 }
 
 function progress() {
-  const core = songs.filter(s => !isExtra(s)), extra = songs.filter(isExtra);
-  const open = coreDone() && extra.length > 0;
-  const pool = open ? extra : core;                    // 기본 곡을 마치기 전에는 찬양팀 곡 수만 보여 준다
+  const open = openStage();
+  const pool = songs.filter(s => stageOf(s) === open);        // 지금 열려 있는 단계의 곡 수만 보여 준다
   const n = pool.length, d = pool.filter(s => answers.has(s.id)).length;
   $("progbar").style.width = n ? (100 * d / n) + "%" : "0";
-  $("progtxt").textContent = (open ? `찬양팀 ${core.length}곡 완료 · 추가 곡 ` : "") +
-    `${d} / ${n}곡 (${n ? Math.round(100 * d / n) : 0}%)`;
+  $("progtxt").textContent = (open ? `${open + 1}단계 · ` : "") + `${d} / ${n}곡 (${n ? Math.round(100 * d / n) : 0}%)`;
 }
 
 // 유튜브 주소에서 영상 ID, 시작·끝 초, 페이지 안 재생 가능 여부(e=0 이면 불가)를 꺼낸다
@@ -357,7 +367,7 @@ function render(reset) {
 }
 
 async function choose(id, level, el) {
-  const wasOpen = coreDone();
+  const wasOpen = openStage();
   const prev = answers.has(id) ? answers.get(id) : null;
   const next = prev === level ? null : level;           // 같은 버튼 다시 누르면 취소
   next === null ? answers.delete(id) : answers.set(id, next);
@@ -373,8 +383,8 @@ async function choose(id, level, el) {
   }
   $("savestate").textContent = pending ? "저장 중…" : (error ? "저장 실패" : "저장됨");
   progress();
-  if (coreDone() !== wasOpen && songs.some(isExtra)) {   // 마지막 기본 곡에 답했거나, 답을 취소해 다시 잠긴 경우
-    if (!wasOpen) toast("찬양팀 곡을 모두 마쳤습니다. 추가 곡이 열렸어요.");
+  if (openStage() !== wasOpen) {             // 단계의 마지막 곡에 답했거나, 답을 취소해 다시 잠긴 경우
+    if (openStage() > wasOpen) toast(`${wasOpen + 1}단계를 모두 마쳤습니다. 다음 곡들이 열렸어요.`);
     setTimeout(() => render(true), 400);
     return;
   }
@@ -426,7 +436,7 @@ async function loadTeams() {
     const groups = {};
     on.forEach(r => { const g = st(r) === "2" ? "추가" : (r[gi] || "기타"); (groups[g] = groups[g] || []).push(r[ni]); });
     box.textContent = "";
-    const label = { "워십": "찬양팀", "교회": "교회", "추가": "추가 · 찬양팀 곡을 모두 마치면 열림" };
+    const label = { "워십": "찬양팀", "교회": "교회", "추가": "교회 · 찬양팀 곡을 모두 마치면 열림" };
     Object.keys(groups).sort((a, b) => (a === "추가") - (b === "추가")).forEach(g => {
       const t = document.createElement("div"); t.className = "grp-t"; t.textContent = `${label[g] || g} (${groups[g].length})`;
       const c = document.createElement("div"); c.className = "chips";

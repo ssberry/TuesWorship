@@ -5,8 +5,8 @@ data/setlist_songs.csv -> Supabase ws_songs 동기화 (GitHub Actions에서 실�
 - 표시 곡명: data/titles.csv 에 지정한 제목, 없으면 그 곡에서 가장 많이 쓰인 표기
 - 부른 횟수: 집계포함 = Y 인 행 수
 - 듣기 링크 우선순위: 페이지 안에서 재생되는 영상 먼저, 그 안에서 단곡(최신) > 예배 타임스탬프(최신) > 앨범 > 연주
-- 채널 단계 (channels.csv enabled): Y = 기본 곡, 2 = 추가 곡(sort_order 100000 이상, 기본 곡을 다 한 사람에게만 보임)
-- 찬송가(data/hymns.csv 와 제목이 같은 곡, 예외는 hymn_overrides.csv)는 sort_order 200000 이상으로 두어 화면에서 숨긴다
+- 단계: 1 찬양팀 2회 이상 → 2 찬양팀 1회 → 3 찬양팀 음원·연주만 → 4 교회 채널만(channels.csv enabled=2). sort_order 10만 자리가 단계
+- 찬송가(data/hymns.csv 와 제목이 같은 곡, 예외는 hymn_overrides.csv)는 sort_order 900000 이상으로 두어 화면에서 숨긴다
 - 기존 곡은 '곡 키'로 찾아 같은 id 를 유지한다. 표기가 바뀌거나 중복을 합쳐도 이미 받은 응답이 끊기지 않는다.
   · 중복이 합쳐지면 응답도 남는 쪽으로 옮긴다 (한 사람이 양쪽에 답했으면 더 높은 쪽을 남김)
   · 목록에서 빠진 곡은 응답이 하나도 없을 때만 삭제
@@ -51,7 +51,7 @@ def load_titles():
         return {r[0].strip(): r[1].strip() for r in csv.reader(f) if len(r) >= 2 and r[0] and not r[0].startswith("#")}
 
 
-HIDDEN_BASE = 200000      # sort_order 가 이 값 이상이면 설문·결과에 보이지 않음 (찬송가)
+HIDDEN_BASE = 900000      # sort_order 가 이 값 이상이면 설문·결과에 보이지 않음 (찬송가)
 HYMNS = "data/hymns.csv"
 HYMN_OVERRIDES = "data/hymn_overrides.csv"
 
@@ -92,7 +92,10 @@ def hymn_checker(alias):
     return is_hymn
 
 
-STAGE2_BASE = 100000      # sort_order 가 이 값 이상이면 '추가 곡' (기본 곡을 모두 답한 사람에게만 보임)
+# 곡은 단계별로 차례로 열린다. sort_order 의 10만 자리가 단계 번호 (앞 단계를 모두 답해야 다음 단계가 보임)
+STAGE_SIZE = 100000
+STAGES = ["찬양팀 2회 이상", "찬양팀 1회", "찬양팀 음원·연주만", "교회 채널만"]
+STAGE2_BASE = STAGE_SIZE
 
 
 def channel_stages():
@@ -144,8 +147,13 @@ def build(alias=None):
         c = s["own"] or s["all"]
         s["title"], s["key"] = fixed.get(k) or sorted(c, key=lambda t: (-c[t], len(t), t))[0], k
     is_hymn = hymn_checker(alias)
-    tier = lambda s: 2 if is_hymn(s["key"]) else (1 if s["key"] not in keys1 else 0)   # 0 기본, 1 추가, 2 숨김(찬송가)
-    out, seen, n = [], set(), [0, 0, 0]
+    def tier(s):
+        if is_hymn(s["key"]):
+            return len(STAGES)                       # 숨김
+        if s["key"] not in keys1:
+            return 3                                 # 교회 채널에만 있는 곡: 맨 마지막
+        return 0 if s["count"] >= 2 else (1 if s["count"] == 1 else 2)
+    out, seen, n = [], set(), [0] * (len(STAGES) + 1)
     for s in sorted(songs.values(), key=lambda s: (tier(s), -s["count"], s["title"])):
         if s["title"] in seen:                                         # 키는 다른데 표기가 같을 때 충돌 방지
             continue
@@ -153,7 +161,7 @@ def build(alias=None):
         t = tier(s)
         n[t] += 1
         out.append({"key": s["key"], "title": s["title"], "play_count": s["count"],
-                    "youtube_url": link_url(s["link"]), "sort_order": (0, STAGE2_BASE, HIDDEN_BASE)[t] + n[t]})
+                    "youtube_url": link_url(s["link"]), "sort_order": (HIDDEN_BASE if t == len(STAGES) else t * STAGE_SIZE) + n[t]})
     return out
 
 
@@ -283,10 +291,10 @@ def main():
     alias = load_aliases()
     songs = build(alias)
     stat = sync(Db(url, key), songs, alias)
-    top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:10])
-    n3 = sum(1 for x in songs if x["sort_order"] >= HIDDEN_BASE)
-    n2 = sum(1 for x in songs if STAGE2_BASE <= x["sort_order"] < HIDDEN_BASE)
-    print(f"::notice title=곡 적재::기본 {len(songs) - n2 - n3}곡 + 추가 {n2}곡 + 숨김(찬송가) {n3}곡 / 상위 10: {top}")
+    top = ", ".join(f"{s['title']}({s['play_count']})" for s in songs[:5])
+    cnt = Counter(min(x["sort_order"] // STAGE_SIZE, len(STAGES)) for x in songs)
+    parts = [f"{i + 1}단계({STAGES[i]}) {cnt[i]}곡" for i in range(len(STAGES))] + [f"숨김(찬송가) {cnt[len(STAGES)]}곡"]
+    print("::notice title=곡 적재::" + " / ".join(parts) + f" / 상위 5: {top}")
     print("::notice title=곡 정리::" + ", ".join(f"{k} {v}" for k, v in stat.items()))
 
 
