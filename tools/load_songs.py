@@ -264,8 +264,12 @@ def sync(db, songs, alias):
         db.upsert_songs(park, "id")
     db.upsert_songs(updates, "id")
     db.upsert_songs(inserts, "title")
+    # 목록에서 빠졌지만 응답이 있어 지우지 않은 곡은 화면에서만 숨긴다 (응답은 보존)
+    hide = [{"id": e["id"], "title": e["title"], "play_count": e["play_count"], "youtube_url": e["youtube_url"],
+             "sort_order": HIDDEN_BASE + 100000 + e["id"]} for e in stale if e["sort_order"] < HIDDEN_BASE]
+    db.upsert_songs(hide, "id")
     return {"갱신": len(updates), "새 곡": len(inserts), "중복 합침": len(losers),
-            "옮긴 응답": len(moved), "삭제": len(gone), "응답 있어 남김": len(stale)}
+            "옮긴 응답": len(moved), "삭제": len(gone), "응답 있어 숨김": len(stale)}
 
 
 def main():
