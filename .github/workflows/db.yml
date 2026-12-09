@@ -27,6 +27,22 @@ jobs:
             echo "::warning title=DB 적용 건너뜀::저장소 Secrets에 SUPABASE_DB_URL이 없습니다."
             exit 0
           fi
+          # 값은 출력하지 않고 형식만 점검 (사용자 이름, 대괄호 남음, 특수문자, 길이)
+          python3 - <<'PY'
+          import os, urllib.parse as u
+          raw = os.environ["DB_URL"]; s = raw.strip()
+          p = u.urlsplit(s)
+          pw = p.password or ""
+          issues = []
+          if s != raw: issues.append("앞뒤에 공백·줄바꿈")
+          if not s.startswith("postgresql://"): issues.append("postgresql:// 로 시작하지 않음")
+          if "pooler.supabase.com" not in (p.hostname or ""): issues.append("pooler 주소가 아님(Session pooler 주소 필요)")
+          if not (p.username or "").startswith("postgres."): issues.append(f"사용자 이름이 postgres.프로젝트ID 형식이 아님")
+          if "[" in s or "]" in s or "YOUR-PASSWORD" in s: issues.append("[YOUR-PASSWORD] 또는 대괄호가 남아 있음")
+          bad = sorted({c for c in u.unquote(pw) if c in "@:/?#[]%& "})
+          if bad and pw == u.unquote(pw): issues.append("비밀번호에 주소용 특수문자 있음(인코딩 필요): " + " ".join(bad))
+          print(f"::notice title=DB 주소 점검::포트 {p.port}, 비밀번호 길이 {len(u.unquote(pw))}, " + ("문제: " + " / ".join(issues) if issues else "형식 이상 없음"))
+          PY
           command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
           for f in supabase/migrations/*.sql; do
             echo "▶ $f"
