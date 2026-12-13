@@ -1,0 +1,1657 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>콘티 악보 편집기</title>
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="찬양팀 콘티 악보를 만드는 편집 도구. 악보 이미지를 불러와 구간을 나누고, 버튼으로 송폼 순서를 누르고, 반복 횟수와 마디 수, 세션 스티커, 메모를 얹어 악보나 리드시트를 JPG와 PDF로 내보낸다. AI 분석으로 구간, 코드, 가사, 절 수를 읽어 오고 리드시트는 다른 키로 조옮김할 수 있다. 흰 종이 위 오선보와 굵은 색 글자가 보이는 단계별 작업 도구다. 송폼 표기기, 악보 주석 도구, worship setlist chart annotator.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Black+Han+Sans&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+/* 설계: 위에 곡 정보, 가운데 붙박이 6단계 도구, 아래 흰 종이. 색은 송폼 색 규칙을 그대로 쓴다. */
+:root{--bg:#eef1f6;--panel:#ffffff;--ink:#17202e;--muted:#5d6878;--line:#d3d9e3;--accent:#2f6fe0;--accent-ink:#ffffff;
+  --f-display:"Black Han Sans","IBM Plex Sans KR",sans-serif;--f-body:"IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141922;--panel:#1d2430;--ink:#e8ecf3;--muted:#9aa5b6;--line:#343e4e;--accent:#6ea0ff;--accent-ink:#0d1320;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141922;--panel:#1d2430;--ink:#e8ecf3;--muted:#9aa5b6;--line:#343e4e;--accent:#6ea0ff;--accent-ink:#0d1320;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body);padding:16px}
+main{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+#stickMark{height:0;margin-bottom:-12px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top h1{font:400 26px/1.15 var(--f-display);margin:0;letter-spacing:.01em}
+.top p{margin:4px 0 0;color:var(--muted);font-size:13px}
+</style>
+<header class="top">
+  <h1>콘티 악보 편집기</h1>
+  <p id="lead-in">악보를 여러 장 올려 곡마다 1번부터 6번까지 차례로 누르면 콘티 악보와 리드시트가 나옵니다. 악보는 저장되지 않습니다. 분석을 누를 때만 악보 이미지가 Claude로 전송됩니다.</p>
+</header>
+
+<style>
+.info{display:grid;grid-template-columns:repeat(12,1fr);gap:10px 12px;align-items:end}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field>span{font-size:12px;color:var(--muted);font-weight:500}
+.inp{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:7px 10px;min-width:0}
+.field .inp{width:100%}
+.f-file{grid-column:span 3}.f-title{grid-column:span 4}.f-bpm{grid-column:span 2}.f-key{grid-column:span 3}
+.f-an{grid-column:span 12;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.filebtn{display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:var(--accent-ink);border-radius:8px;padding:9px 12px;font-weight:600;cursor:pointer;text-align:center}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+.filebtn:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+.status{font-size:13px;color:var(--muted);margin:0;flex:1 1 220px}
+.keybox{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.keybox[hidden]{display:none}
+.keybox label{font-weight:600;font-size:13px}
+.keybox .inp{flex:1 1 220px;min-width:0}
+.keybox .status{flex-basis:100%}
+.songs{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.songchip{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:5px 11px;font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:34px}
+.songchip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+@media (max-width:640px){.f-file,.f-title{grid-column:span 12}.f-bpm,.f-key{grid-column:span 6}}
+</style>
+<section class="panel songs" aria-label="불러온 곡">
+  <span class="lab">곡</span>
+  <span id="songChips" class="row" role="group" aria-label="작업할 곡 고르기"></span>
+  <button class="tb" id="songLeft" aria-label="이 곡을 앞 순서로">◀</button>
+  <button class="tb" id="songRight" aria-label="이 곡을 뒤 순서로">▶</button>
+  <button class="tb" id="songClose">이 곡 닫기</button>
+</section>
+
+<section class="panel info" aria-label="곡 정보">
+  <label class="filebtn f-file">악보 불러오기 (여러 장 가능)<input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+  <label class="field f-title"><span>곡 제목</span><input class="inp" type="text" id="title" placeholder="예: 오직 주만이" autocomplete="off"></label>
+  <label class="field f-bpm"><span>BPM</span><input class="inp" type="number" id="bpm" inputmode="numeric" min="20" max="300" placeholder="없으면 입력"></label>
+  <label class="field f-key"><span>원키</span><select class="inp" id="fromKey"></select></label>
+  <div class="f-an">
+    <button class="tb strong" id="analyze">이 곡 분석</button>
+    <button class="tb strong" id="analyzeAll" hidden>전체 분석</button>
+    <button class="tb" id="stopAn" hidden>분석 중지</button>
+    <button class="tb" id="keyBtn" hidden>분석 키</button>
+    <p class="status" id="anStatus" aria-live="polite">분석을 누르면 구간, 코드, 가사, 절 수, BPM을 악보에서 읽어 옵니다. 틀린 곳은 아래에서 고칠 수 있습니다.</p>
+    <div class="keybox" id="keyBox" hidden>
+      <label for="apiKey">분석 키</label>
+      <input class="inp" id="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-로 시작하는 키">
+      <button class="tb strong" id="keySave">키 저장</button>
+      <button class="tb" id="keyClear" hidden>키 지우기</button>
+      <p class="status">팀에서 받은 Anthropic API 키를 붙여 넣으세요. 키는 이 기기의 이 브라우저에만 저장되고, 분석할 때 Anthropic으로만 보냅니다. 공용 기기에서는 다 쓴 뒤 키 지우기를 누르세요.</p>
+    </div>
+</section>
+
+<style>
+.secs summary{cursor:pointer;font-weight:600}
+.secs .empty{color:var(--muted);font-size:13px;margin:8px 0 0}
+.secrow{display:grid;grid-template-columns:86px 86px 86px 1fr;gap:8px;align-items:start;padding:10px 0;border-top:1px solid var(--line);margin-top:10px}
+.secrow .name{font:400 22px/1.3 Anton,var(--f-display);letter-spacing:.02em}
+.secrow textarea{width:100%;min-height:64px;resize:vertical;font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;font-size:13px;line-height:1.5}
+.secrow .lyrs{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px}
+.secrow .lyrs:empty{display:none}
+.secrow .lyrs textarea{font-family:var(--f-body);font-size:13.5px}
+@media (max-width:640px){.secrow{grid-template-columns:1fr 1fr 1fr}.secrow .f-ch{grid-column:span 3}}
+</style>
+<details class="panel secs" id="secsBox">
+  <summary>구간 내용 확인·수정 (절 수, 마디 수, 코드, 가사)</summary>
+  <div id="secList"></div>
+</details>
+
+<style>
+.tools{position:sticky;top:0;z-index:5;display:flex;flex-direction:column;gap:6px;padding:8px 10px;box-shadow:0 4px 14px rgba(20,30,50,.10)}
+/* 붙박이 도구는 낮게: 좁은 화면과 터치 기기에서는 줄바꿈 없이 옆으로 민다 */
+@media (max-width:900px),(pointer:coarse){
+  .tools .row{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+  .tools .row .row{overflow:visible}
+  .tools .row>*{flex:0 0 auto}
+}
+.tools.folded>:not(.steps){display:none}
+.tools.stuck .tip{display:none}
+.steps .fold{flex:0 0 auto;margin-left:4px;white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.steps{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+.stepbtn{flex:1 0 auto;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 10px;font-weight:500;white-space:nowrap}
+.stepbtn b{font-weight:600;color:var(--muted);margin-right:4px}
+.stepbtn[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.stepbtn[aria-selected=true] b{color:inherit}
+.tb{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 11px;font-weight:500;min-height:34px}
+.tb[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.tb.strong{background:var(--ink);color:var(--panel);border-color:var(--ink);font-weight:600}
+.tb:disabled{opacity:.45;cursor:default}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:2px 11px;font:400 16px/1.5 Anton,var(--f-display);letter-spacing:.02em;min-height:32px}
+.chip[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+.chip.stk{font:500 13.5px/1.7 var(--f-body);letter-spacing:0}
+.sw{width:28px;height:28px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line);padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent)}
+.sw.auto{width:auto;border-radius:999px;padding:0 11px;font-size:12.5px;font-weight:500;background:var(--bg)}
+.lab{font-size:12.5px;color:var(--muted)}
+.tip{font-size:12.5px;color:var(--muted);margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.w-s{width:64px}.w-m{width:130px}.w-l{width:190px}
+#entryRow{border-top:1px dashed var(--line);padding-top:8px}
+</style>
+<div id="stickMark" aria-hidden="true"></div>
+<section class="panel tools" aria-label="도구">
+  <div class="steps" role="tablist" aria-label="작업 단계">
+    <button class="stepbtn" role="tab" data-step="1" aria-selected="true"><b>1</b>구간</button>
+    <button class="stepbtn" role="tab" data-step="2" aria-selected="false"><b>2</b>송폼</button>
+    <button class="stepbtn" role="tab" data-step="3" aria-selected="false"><b>3</b>반복·마디</button>
+    <button class="stepbtn" role="tab" data-step="4" aria-selected="false"><b>4</b>세션</button>
+    <button class="stepbtn" role="tab" data-step="5" aria-selected="false"><b>5</b>메모</button>
+    <button class="stepbtn" role="tab" data-step="6" aria-selected="false"><b>6</b>내보내기</button>
+    <button class="tb fold" id="foldBtn" aria-expanded="true">접기 ▲</button>
+  </div>
+
+  <div id="st1">
+    <div class="row">
+      <span id="kindChips" class="row" role="group" aria-label="구간 고르기"></span>
+      <label class="row" style="gap:4px"><span class="lab">번호</span>
+        <select class="tb" id="kindNum" aria-label="구간 번호"><option value="">없음</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+      <input class="inp w-m" type="text" id="labelCustom" placeholder="직접 입력" aria-label="구간 이름 직접 입력" autocomplete="off">
+    </div>
+    <div class="row" id="instRow" hidden style="margin-top:6px">
+      <label class="row" style="gap:4px"><span class="lab">마디 수</span><input class="inp w-s" type="number" id="instBars" min="0" max="64" inputmode="numeric"></label>
+      <label class="row" style="gap:4px"><span class="lab">코드만 지정</span><input class="inp w-l" type="text" id="instChords" placeholder="G Am | F C" autocomplete="off" spellcheck="false"></label>
+    </div>
+  </div>
+
+  <div id="st2" hidden>
+    <div class="row">
+      <span id="formBtns" class="row" role="group" aria-label="송폼에 넣을 구간"></span>
+      <input class="inp w-m" type="text" id="formCustom" placeholder="직접 입력 (PAD, 기도)" aria-label="송폼에 직접 넣을 글자" autocomplete="off">
+      <button class="tb" id="formAdd">넣기</button>
+    </div>
+  </div>
+
+  <div id="st3" hidden>
+    <div class="row">
+      <span class="lab">반복</span>
+      <span id="repBtns" class="row" role="group" aria-label="반복 횟수">
+        <button class="tb" data-rep="1">1회</button><button class="tb" data-rep="2">x2</button><button class="tb" data-rep="3">x3</button><button class="tb" data-rep="4">x4</button><button class="tb" data-rep="inf">반복(계속)</button>
+      </span>
+      <label class="row" style="gap:4px"><span class="lab">마디 수</span><input class="inp w-s" type="number" id="entBars" min="0" max="64" inputmode="numeric"></label>
+      <label class="row" style="gap:4px"><span class="lab">추가 마디 +</span><input class="inp w-s" type="number" id="entExtra" min="0" max="8" inputmode="numeric"></label>
+    </div>
+  </div>
+
+  <div id="st4" hidden>
+    <div class="row">
+      <span id="stickers" class="row" role="group" aria-label="세션 스티커 고르기"></span>
+      <input class="inp w-m" type="text" id="stkCustom" placeholder="직접 입력" aria-label="스티커 직접 입력" autocomplete="off">
+    </div>
+  </div>
+
+  <div id="st5" hidden>
+    <div class="row">
+      <button class="tb" data-sub5="note" aria-pressed="true">메모</button>
+      <button class="tb" data-sub5="hl" aria-pressed="false">형광펜</button>
+      <button class="tb" data-sub5="white" aria-pressed="false">흰색 덮기</button>
+      <input class="inp w-l" type="text" id="noteText" placeholder="메모 내용" aria-label="메모 내용" autocomplete="off">
+    </div>
+  </div>
+
+  <div id="st6" hidden>
+    <div class="row">
+      <span class="row" role="group" aria-label="내보낼 종류">
+        <button class="tb" data-kind="sheet" aria-pressed="true">악보</button>
+        <button class="tb" data-kind="lead" aria-pressed="false">리드시트</button>
+      </span>
+      <span class="row" role="group" aria-label="내보낼 범위" id="scopeBox" hidden>
+        <button class="tb" data-scope="one" aria-pressed="true">이 곡만</button>
+        <button class="tb" data-scope="all" aria-pressed="false">전체 곡 한 파일</button>
+      </span>
+      <label class="row" id="toKeyBox" hidden style="gap:4px"><span class="lab">바꿀 키</span><select class="tb" id="toKey" aria-label="리드시트 키"></select></label>
+      <button class="tb strong" id="saveJpg">JPG로 저장</button>
+      <button class="tb strong" id="savePdf">PDF로 저장</button>
+    </div>
+  </div>
+
+  <div class="row" id="entryRow" hidden>
+    <span class="lab">송폼</span>
+    <span id="entryChips" class="row" role="group" aria-label="입력한 송폼"></span>
+    <button class="tb" id="entLeft" aria-label="고른 구간을 앞으로">◀</button>
+    <button class="tb" id="entRight" aria-label="고른 구간을 뒤로">▶</button>
+    <button class="tb" id="entDel">빼기</button>
+  </div>
+
+  <div class="row" id="miniRow">
+    <button class="tb" id="moveBtn" aria-pressed="false">이동</button>
+    <button class="tb" id="eraseBtn" aria-pressed="false">지우개</button>
+    <button class="tb" id="paintBtn" aria-pressed="false">마디 색칠</button>
+    <button class="tb" id="undo">되돌리기</button>
+    <button class="tb" id="moreBtn" aria-expanded="false">크기·보기</button>
+  </div>
+  <div class="row" id="paintRow" hidden>
+    <span class="lab">칠할 색</span>
+    <span id="swatches" class="row" role="group" aria-label="칠할 색"></span>
+  </div>
+  <div id="more" hidden>
+    <div class="row">
+      <button class="tb" id="bigger" aria-label="선택한 것 크게">크게</button>
+      <button class="tb" id="smaller" aria-label="선택한 것 작게">작게</button>
+      <button class="tb" id="del">삭제</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label class="row" style="gap:4px"><span class="lab">보기</span>
+        <select class="tb" id="zoom" aria-label="화면 확대"><option value="1">맞춤</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select></label>
+      <label class="row" style="gap:4px"><span class="lab">위 여백</span><input type="range" id="pad" min="0" max="30" step="1" value="16" style="width:90px" aria-label="악보 위 여백"></label>
+      <label class="row" style="gap:4px"><span class="lab">송폼 크기</span><input type="range" id="fsize" min="60" max="160" step="5" value="100" style="width:90px" aria-label="송폼 글자 크기"></label>
+    </div>
+  </div>
+  <p class="tip" id="tip" aria-live="polite"></p>
+</section>
+
+<style>
+.stage{padding:0;overflow:hidden}
+.scroller{overflow-x:auto;background:repeating-linear-gradient(45deg,var(--bg),var(--bg) 10px,var(--panel) 10px,var(--panel) 20px)}
+#cv,#lead{display:block;width:100%;height:auto;background:#fff;user-select:none;-webkit-user-select:none}
+#lead{background:#9aa3b2}
+</style>
+<section class="panel stage" aria-label="악보">
+  <div class="scroller" id="scroller">
+    <canvas id="cv" width="1240" height="1760" role="img" aria-label="편집 중인 악보"></canvas>
+    <canvas id="lead" width="1240" height="1754" role="img" aria-label="리드시트 미리보기" hidden></canvas>
+  </div>
+</section>
+
+<style>
+.result{position:fixed;inset:0;background:rgba(10,14,22,.82);z-index:20;display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px;overflow:auto}
+.result p{color:#fff;margin:0;text-align:center}
+.result img{max-width:100%;background:#fff;border-radius:6px}
+</style>
+<div class="result" id="result" hidden role="dialog" aria-label="저장할 이미지">
+  <p>이 화면에서는 바로 저장이 안 됩니다. 아래 이미지를 길게 누르거나 오른쪽 클릭해서 저장하세요.</p>
+  <button class="tb" id="resultClose">닫기</button>
+  <img id="resultImg" alt="완성된 결과물">
+</div>
+
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+(function(){
+"use strict";
+var C={orange:"#E8A23A",blue:"#3B78E7",red:"#C8281E",green:"#2F7D5C",purple:"#C27BE0",black:"#111111"};
+var PASTEL={orange:"#F9C9A0",blue:"#A9CBF7",red:"#F2A09A",green:"#9AD48A",purple:"#EBA4F0",pink:"#F7B3D2",yellow:"#F4E27A",black:"#CFCFCF"};
+var PAINT=["auto","orange","green","blue","red","purple","pink","yellow","black"];
+var FONT='Anton, Impact, "Black Han Sans", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+var BODY='"IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+var KINDS=["V","C","P","B","Tag","Ending"],INST=["Intro","Inter","Outro"];
+var STICKERS=["count","pad","syn","key","drum","band in","band out","<",">","물고","1st","2nd","3rd","brake","1/4","2/4","3/4","4/4","1/3","2/3","3/3","3n/4","x","세션"];
+var KEYS=["C","Db","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+var SH=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],FL=["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"];
+var TIPS={
+  move:"옮길 것을 끌어서 이동합니다. 형광 띠, 흰색 칸, 크레센도는 오른쪽 아래 점을 끌어 크기를 바꿉니다. 이동을 다시 누르면 단계 도구로 돌아갑니다.",
+  label:"구간을 고르고 그 구간이 시작하는 마디를 누르세요. 줄 첫 마디면 단 왼쪽에, 줄 중간 마디면 그 마디 위에 붙습니다. Intro·Inter·Outro는 마디 수를 적거나, 악보에 없으면 코드만 적고 놓을 자리를 누르세요.",
+  hl:"오선 위를 가로로 끌면 그 단에 맞춰 형광 띠가 그려집니다. 색이 자동이면 그 구간 라벨 색을 따라갑니다.",
+  pick2:"부를 순서대로 버튼을 누르세요. 절이 여러 개인 구간은 V1, V2처럼 나뉘어 나옵니다.",
+  pick3:"아래 송폼에서 구간을 고른 뒤 반복 횟수와 마디 수를 정하세요.",
+  sticker:"스티커를 고르고 송폼의 구간을 누르면 그 아래에 붙습니다. 악보를 누르면 가장 가까운 마디 머리에, 오선 위쪽이나 아래쪽 줄에 맞춰 붙습니다.",
+  note:"내용을 적고 넣을 자리를 누르세요.",
+  white:"가릴 부분을 끌어서 흰색으로 덮습니다.",
+  paint:"색을 고르고 마디를 누르면 그 마디가 칠해집니다. 같은 색으로 한 번 더 누르면 지워지고, 옆으로 끌면 여러 마디가 한꺼번에 칠해집니다. 자동은 그 구간 라벨 색을 따릅니다.",
+  erase:"지울 것을 누르면 바로 지워집니다. 송폼의 구간을 누르면 그 구간에 붙은 스티커가 모두 떨어집니다. 지우개를 다시 누르면 꺼집니다.",
+  out:"악보나 리드시트를 고르고 저장하세요. 리드시트는 송폼 순서대로 코드와 가사를 펼친 것이고, 키를 바꿀 수 있습니다."
+};
+var $=function(id){return document.getElementById(id);};
+function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+var cv=$("cv"),ctx=cv.getContext("2d"),leadCv=$("lead");
+var base=null,W=1240,imgH=1500,systems=[];
+var S={pad:0,bpm:"",title:"",key:"",fscale:1,items:[],form:[],secs:{}};
+var step=1,sub1="label",sub5="note",moveOn=false,curLabel="V",paintColor="auto",paintOn=false,curSticker="band in";
+var selId=null,selEntry=-1,drag=null,undoStack=[],nextId=1,rafPending=false,abortCtl=null,exportKind="sheet",secSig="",leadPages=[];
+/* 여러 곡: 화면에 올라온 곡의 상태는 위 변수들에 있고, 나머지 곡은 docs에 보관한다 */
+var docs=[],cur=-1,scope="one",stopAll=false,eraseOn=false;
+function freshS(){return {pad:0,bpm:"",title:"",key:"",toKey:"",fscale:1,items:[],form:[],secs:{}};}
+function saveDoc(d){d.base=base;d.W=W;d.imgH=imgH;d.systems=systems;d.S=S;d.undo=undoStack;d.selId=selId;d.selEntry=selEntry;}
+function loadDoc(d){base=d.base;W=d.W;imgH=d.imgH;systems=d.systems;S=d.S;undoStack=d.undo;selId=d.selId;selEntry=d.selEntry;}
+function withDoc(d,fn){
+  if(d===docs[cur])return fn();
+  var c=docs[cur],r;saveDoc(c);loadDoc(d);
+  try{r=fn();}finally{saveDoc(d);loadDoc(c);}
+  return r;
+}
+function openDoc(canvas,title,example){
+  if(cur>=0)saveDoc(docs[cur]);
+  S=freshS();setBase(canvas);S.title=title||"";
+  var d={example:!!example,analyzed:false};docs.push(d);cur=docs.length-1;saveDoc(d);return d;
+}
+function showDoc(i){
+  if(i<0||i>=docs.length)return;
+  if(cur>=0&&cur!==i&&docs[cur])saveDoc(docs[cur]);
+  if(cur!==i||!docs[cur]){cur=i;loadDoc(docs[i]);}
+  drag=null;syncInputs();refreshSongs();refreshAll(true);
+}
+
+/* ---------- 이름과 색 규칙 ---------- */
+function kindOf(key){return String(key).replace(/\s*\d+$/,"");}
+function kindColor(text){
+  var t=kindOf(String(text).trim()).toLowerCase().replace(/[^a-z가-힣.]/g,"");
+  if(/^(v|verse|벌스)$/.test(t))return "blue";
+  if(/^(c|chorus|코러스|후렴)$/.test(t))return "red";
+  if(/^(p|pc|p\.c\.?|pre|prechorus)$/.test(t))return "purple";
+  if(/^(b|bridge|브릿지)$/.test(t))return "green";
+  if(/^(tag|t|ending|end)$/.test(t))return "purple";
+  if(/^(intro|outro|pad|ir|inter|interlude|il|간주)$/.test(t))return "orange";
+  return "black";
+}
+function isInst(key){return INST.indexOf(kindOf(key))>=0;}
+function tokenName(e){
+  if(e.custom)return e.key;
+  var s=e.key+(e.verse?e.verse:"")+(e.bars?e.bars:"");
+  if(e.extra)s+="+"+e.extra+"마디";
+  if(e.rep==="inf")s+="(반복)";else if(e.rep>1)s+="x"+e.rep;
+  return s;
+}
+function formTokens(){
+  return S.form.map(function(e,i){return {name:tokenName(e),cue:e.cues.join(", "),circled:e.cues.length>0,color:C[kindColor(e.key)],i:i};});
+}
+function sec(key){if(!S.secs[key])S.secs[key]={verses:1,bars:0,chords:"",lyrics:[]};return S.secs[key];}
+function secKeys(){
+  var ks=[];
+  S.items.filter(function(it){return it.type==="label";}).sort(function(a,b){return a.y-b.y;}).forEach(function(it){if(ks.indexOf(it.text)<0)ks.push(it.text);});
+  Object.keys(S.secs).forEach(function(k){if(ks.indexOf(k)<0)ks.push(k);});
+  return ks;
+}
+function fnt(px){return Math.round(px)+"px "+FONT;}
+
+/* ---------- 송폼 줄 그리기 ---------- */
+function cueWidth(g,cs,cue){
+  var parts=cue.split(", "),w=0;g.font=fnt(cs);
+  parts.forEach(function(p,i){w+=(p==="<"||p===">")?cs*2.2:g.measureText(p).width;if(i<parts.length-1)w+=g.measureText(", ").width;});
+  return w;
+}
+function drawCue(g,cx,by,cs,cue,color){
+  var parts=cue.split(", "),x=cx-cueWidth(g,cs,cue)/2;
+  g.font=fnt(cs);g.fillStyle=color;g.strokeStyle=color;g.textAlign="left";
+  parts.forEach(function(p,i){
+    if(p==="<"||p===">"){
+      var w=cs*2.2,h=cs*0.62,my=by-cs*0.36;
+      g.save();g.lineWidth=Math.max(1.5,cs*0.13);g.lineCap="round";g.lineJoin="round";g.beginPath();
+      if(p==="<"){g.moveTo(x+w,my-h/2);g.lineTo(x,my);g.lineTo(x+w,my+h/2);}else{g.moveTo(x,my-h/2);g.lineTo(x+w,my);g.lineTo(x,my+h/2);}
+      g.stroke();g.restore();x+=w;
+    }else{g.fillText(p,x,by);x+=g.measureText(p).width;}
+    if(i<parts.length-1){g.fillText(", ",x,by);x+=g.measureText(", ").width;}
+  });
+}
+function layoutForm(g,tokens,size,maxW){
+  function measure(s){
+    g.font=fnt(s);
+    var sep=g.measureText(" - ").width;
+    var ns=tokens.map(function(t){return g.measureText(t.name).width+(t.circled?s*0.56:0);});
+    var cs=tokens.map(function(t){if(!t.cue)return 0;var w=cueWidth(g,s*0.44,t.cue);g.font=fnt(s);return w;});
+    return {sep:sep,ns:ns,ws:ns.map(function(w,i){return Math.max(w,cs[i]);})};
+  }
+  var s=size,m=measure(s),total=m.sep*Math.max(0,tokens.length-1);
+  m.ws.forEach(function(w){total+=w;});
+  if(total>maxW){s=s*Math.max(0.62,maxW/total*0.975);m=measure(s);}
+  var lines=[],cur={items:[],w:0,cue:false};
+  tokens.forEach(function(t,i){
+    var w=m.ws[i];
+    if(cur.items.length&&cur.w+m.sep+w>maxW){lines.push(cur);cur={items:[],w:0,cue:false};}
+    cur.w+=(cur.items.length?m.sep:0)+w;
+    cur.items.push({t:t,w:w,nw:m.ns[i]});
+    if(t.cue)cur.cue=true;
+  });
+  if(cur.items.length)lines.push(cur);
+  var y=0,maxLine=0;
+  lines.forEach(function(l){l.y=y;l.h=s*1.42+(l.cue?s*0.58:0);y+=l.h;if(l.w>maxLine)maxLine=l.w;});
+  return {s:s,sep:m.sep,lines:lines,w:maxLine,h:y};
+}
+function drawFormAt(g,cx,top,size,maxW,tokens,markSel){
+  var L=layoutForm(g,tokens,size,maxW),s=L.s,tok=[];
+  g.textBaseline="alphabetic";g.textAlign="left";
+  L.lines.forEach(function(l){
+    var x=cx-l.w/2,by=top+l.y+s*1.08;
+    l.items.forEach(function(o,i){
+      var t=o.t,x0=x+(o.w-o.nw)/2,tx=x0+(t.circled?s*0.28:0),tw=o.nw-(t.circled?s*0.56:0);
+      tok.push({i:t.i,x:x,y:top+l.y,w:o.w,h:l.h});
+      g.font=fnt(s);g.fillStyle=t.color;g.fillText(t.name,tx,by);
+      if(t.circled){
+        g.beginPath();g.ellipse(x0+o.nw/2,by-s*0.40,o.nw/2,s*0.66,0,0,Math.PI*2);
+        g.lineWidth=Math.max(2,s*0.075);g.strokeStyle=t.color;g.stroke();
+      }
+      if(t.cue){
+        drawCue(g,x+o.w/2,by+s*(t.circled?0.82:0.60),s*0.44,t.cue,t.color);
+      }
+      if(markSel&&t.i===selEntry){
+        g.save();g.strokeStyle="#2f6fe0";g.lineWidth=Math.max(2,s*0.05);g.setLineDash([s*0.16,s*0.12]);
+        g.strokeRect(x-s*0.06,top+l.y,o.w+s*0.12,l.h);g.restore();
+      }
+      x+=o.w;
+      if(i<l.items.length-1){g.font=fnt(s);g.fillStyle="#111";g.fillText(" - ",x,by);x+=L.sep;}
+    });
+  });
+  return {w:L.w,h:L.h,tok:tok};
+}
+
+/* ---------- 악보 그리기 ---------- */
+function py(it){return (it.type==="bpm"||it.type==="form")?it.y:it.y+S.pad;}
+function textSize(it){return (it.type==="label"?W*0.047:it.type==="bpm"?W*0.05:W*0.024)*(it.s||1);}
+/* 색이 '자동'이면 그 자리 바로 위(같은 단 포함)의 구간 라벨 색을 따른다 */
+function colorKey(it){
+  if(it.type==="label")return it.color||kindColor(it.text);
+  if(it.color&&it.color!=="auto")return it.color;
+  var cy=it.y+(it.h?it.h/2:W*0.012)+W*0.01,best=null;
+  if(systems.length){
+    /* 읽는 순서로 바로 앞에 있는 라벨: 윗단의 라벨이거나, 같은 단에서 왼쪽에 있는 라벨 */
+    var si=itemSys(it),bk=-1;
+    S.items.forEach(function(l){
+      if(l.type!=="label")return;
+      var ls=labelSys(l);
+      if(ls>si||(ls===si&&l.x>it.x+W*0.012))return;
+      var k=ls*1e6+Math.max(0,l.x);
+      if(k>bk){bk=k;best=l;}
+    });
+  }else S.items.forEach(function(l){if(l.type==="label"&&l.y<=cy&&(!best||l.y>best.y))best=l;});
+  if(best)return best.color||kindColor(best.text);
+  return it.type==="hl"?"orange":"black";
+}
+/* 라벨이 속한 단: 라벨 가운데보다 아래에서 끝나는 첫 단 (라벨은 단 옆이나 위에 붙는다) */
+function labelSys(l){
+  var yc=l.y+W*0.047*(l.s||1)*0.5;
+  for(var i=0;i<systems.length;i++)if(systems[i].bottom>=yc)return i;
+  return systems.length-1;
+}
+function itemSys(it){
+  var yc=it.y+(it.h?it.h/2:W*0.012),best=-1,bd=1e9;
+  systems.forEach(function(s,i){var dd=yc<s.top?s.top-yc:(yc>s.bottom?yc-s.bottom:0);if(dd<bd){bd=dd;best=i;}});
+  return best;
+}
+function roundRect(g,x,y,w,h,r){
+  r=Math.min(r,w/2,h/2);g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();
+}
+var BOXED={hl:1,white:1,hair:1,xm:1};
+function draw(g,forExport){
+  var H=S.pad+imgH;
+  g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation="source-over";
+  g.fillStyle="#fff";g.fillRect(0,0,W,H);
+  if(base)g.drawImage(base,0,S.pad);
+  ["white","hl","hair","xm","label","note","bpm","form"].forEach(function(type){
+    if(type==="hl"){
+      var run=null,flush=function(){
+        if(!run)return;
+        g.globalCompositeOperation="multiply";g.fillStyle=PASTEL[run.k]||PASTEL.orange;
+        roundRect(g,run.x,run.y+S.pad,run.w,run.h,run.h/2);g.fill();g.globalCompositeOperation="source-over";run=null;
+      };
+      S.items.filter(function(c){return c.type==="hl"&&c.bar;}).sort(function(a,b){return a.si-b.si||a.x-b.x;}).forEach(function(c){
+        var k=colorKey(c);c._bb={x:c.x,y:c.y+S.pad,w:c.w,h:c.h};
+        if(run&&run.si===c.si&&run.k===k&&Math.abs(c.y-run.y)<2&&Math.abs(c.x-(run.x+run.w))<4)run.w=c.x+c.w-run.x;
+        else{flush();run={si:c.si,k:k,x:c.x,y:c.y,w:c.w,h:c.h};}
+      });
+      flush();
+    }
+    S.items.forEach(function(it){
+      if(it.type!==type||(type==="hl"&&it.bar))return;
+      var y=py(it);
+      if(type==="white"){g.fillStyle="#fff";g.fillRect(it.x,y,it.w,it.h);it._bb={x:it.x,y:y,w:it.w,h:it.h};}
+      else if(type==="hl"){
+        g.globalCompositeOperation="multiply";g.fillStyle=PASTEL[colorKey(it)]||PASTEL.orange;
+        roundRect(g,it.x,y,it.w,it.h,it.h/2);g.fill();g.globalCompositeOperation="source-over";
+        it._bb={x:it.x,y:y,w:it.w,h:it.h};
+      }
+      else if(type==="hair"||type==="xm"){
+        g.save();g.globalAlpha=0.72;g.strokeStyle=C[colorKey(it)]||C.red;g.lineCap="round";g.lineJoin="round";
+        g.lineWidth=Math.max(3,W/(type==="xm"?95:170));g.beginPath();
+        if(type==="xm"){g.moveTo(it.x,y);g.lineTo(it.x+it.w,y+it.h);g.moveTo(it.x+it.w,y);g.lineTo(it.x,y+it.h);}
+        else if(it.dir==="<"){g.moveTo(it.x+it.w,y);g.lineTo(it.x,y+it.h/2);g.lineTo(it.x+it.w,y+it.h);}
+        else{g.moveTo(it.x,y);g.lineTo(it.x+it.w,y+it.h/2);g.lineTo(it.x,y+it.h);}
+        g.stroke();g.restore();
+        it._bb={x:it.x,y:y,w:it.w,h:it.h};
+      }
+      else if(type==="form"){
+        var tokens=formTokens();
+        if(!tokens.length){it._bb=null;it._tok=[];return;}
+        var r=drawFormAt(g,it.x,it.y,W*0.046*S.fscale*(it.s||1),W*0.95,tokens,!forExport&&step>=2&&step<=4);
+        it._tok=r.tok;it._bb={x:it.x-r.w/2,y:it.y,w:r.w,h:r.h};
+      }
+      else{
+        var txt=type==="bpm"?(S.bpm?"BPM"+S.bpm:""):it.text;
+        if(!txt){it._bb=null;return;}
+        var sz=textSize(it);
+        g.font=fnt(sz);g.textBaseline="top";g.textAlign="left";
+        var tw=g.measureText(txt).width,col=type==="bpm"?"#111":(C[colorKey(it)]||C.black);
+        if(it.mid){
+          /* 줄 중간에서 시작하는 구간은 흰 바탕의 네모 안에 넣어 가사·코드와 섞이지 않게 한다 */
+          var pd=sz*0.16;
+          g.fillStyle="#fff";g.strokeStyle=col;g.lineWidth=Math.max(2,sz*0.09);
+          g.fillRect(it.x-pd,y-pd*0.4,tw+pd*2,sz*1.12+pd*0.6);g.strokeRect(it.x-pd,y-pd*0.4,tw+pd*2,sz*1.12+pd*0.6);
+        }
+        g.fillStyle=col;g.fillText(txt,it.x,y);
+        it._bb={x:it.x,y:y,w:tw,h:sz*1.12};
+      }
+    });
+  });
+  if(!forExport){
+    var sel=selected();
+    if(sel&&sel._bb){
+      var b=sel._bb,lw=Math.max(2,W/500);
+      g.save();g.strokeStyle="#2f6fe0";g.lineWidth=lw;g.setLineDash([lw*4,lw*3]);
+      g.strokeRect(b.x-lw*2,b.y-lw*2,b.w+lw*4,b.h+lw*4);g.restore();
+      if(BOXED[sel.type]){g.fillStyle="#2f6fe0";g.beginPath();g.arc(b.x+b.w,b.y+b.h,W/90,0,Math.PI*2);g.fill();}
+    }
+  }
+}
+function render(){
+  if(rafPending)return;rafPending=true;
+  requestAnimationFrame(function(){
+    rafPending=false;
+    var H=S.pad+imgH;
+    if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;}
+    draw(ctx,false);
+    if(step===6&&exportKind==="lead")drawLeadPreview();
+  });
+}
+function selected(){for(var i=0;i<S.items.length;i++)if(S.items[i].id===selId)return S.items[i];return null;}
+
+/* ---------- 오선 단 찾기 ---------- */
+function detectSystems(src){
+  var w=src.width,h=src.height,g=src.getContext("2d",{willReadFrequently:true});
+  var d;try{d=g.getImageData(0,0,w,h).data;}catch(e){return [];}
+  var st=2,n=Math.floor(w/st),rows=[];
+  for(var y=0;y<h;y++){
+    var cnt=0,minx=w,maxx=0,o=y*w*4;
+    for(var i=0;i<w;i+=st){
+      var p=o+i*4,l=(d[p]*3+d[p+1]*6+d[p+2])/10;
+      if(l<165){cnt++;if(i<minx)minx=i;if(i>maxx)maxx=i;}
+    }
+    if(cnt>n*0.4)rows.push({y:y,minx:minx,maxx:maxx});
+  }
+  var lines=[];
+  rows.forEach(function(r){
+    var last=lines[lines.length-1];
+    if(last&&r.y-last.y1<=1){last.y1=r.y;last.minx.push(r.minx);last.maxx.push(r.maxx);}
+    else lines.push({y0:r.y,y1:r.y,minx:[r.minx],maxx:[r.maxx]});
+  });
+  if(lines.length<4)return [];
+  var gaps=[];
+  for(var k=1;k<lines.length;k++){var gp=lines[k].y0-lines[k-1].y1;if(gp<w*0.03)gaps.push(gp);}
+  if(!gaps.length)return [];
+  gaps.sort(function(a,b){return a-b;});
+  var thr=gaps[Math.floor(gaps.length/2)]*1.8+1,out=[],grp=[lines[0]];
+  function flush(){
+    if(grp.length>=4){
+      var xs=[],xe=[];
+      grp.forEach(function(L){xs=xs.concat(L.minx);xe=xe.concat(L.maxx);});
+      xs.sort(function(a,b){return a-b;});xe.sort(function(a,b){return a-b;});
+      out.push({top:grp[0].y0,bottom:grp[grp.length-1].y1,left:xs[Math.floor(xs.length/2)],right:xe[Math.floor(xe.length/2)]});
+    }
+  }
+  for(var j=1;j<lines.length;j++){
+    if(lines[j].y0-lines[j-1].y1<=thr)grp.push(lines[j]);
+    else{flush();grp=[lines[j]];}
+  }
+  flush();
+  out.forEach(function(sy){sy.bars=findBars(d,w,sy);});
+  return out;
+}
+/* 세로줄 찾기: 오선 맨 윗줄부터 맨 아랫줄까지 끊기지 않고 어두운 세로 칸 */
+function findBars(d,w,sy){
+  var H=sy.bottom-sy.top+1,need=Math.ceil(H*0.96),cols=[],groups=[],g=Math.max(3,Math.round(H*0.1));
+  for(var x=sy.left;x<=sy.right;x++){
+    var c=0;
+    for(var y=sy.top;y<=sy.bottom;y++){var p=(y*w+x)*4;if((d[p]*3+d[p+1]*6+d[p+2])/10<185)c++;}
+    if(c<need)continue;
+    /* 세로줄은 오선 밖으로 나가지 않는다: 위아래 바로 바깥이 밝아야 한다 (기둥이 긴 음표를 걸러 낸다) */
+    var pu=((sy.top-g)*w+x)*4,pd=((sy.bottom+g)*w+x)*4;
+    if(sy.top-g>=0&&(d[pu]*3+d[pu+1]*6+d[pu+2])/10<185)continue;
+    if((sy.bottom+g)*w*4<d.length&&(d[pd]*3+d[pd+1]*6+d[pd+2])/10<185)continue;
+    cols.push(x);
+  }
+  cols.forEach(function(x){
+    var g=groups[groups.length-1];
+    if(g&&x-g.x1<=Math.max(2,H*0.45))g.x1=x;else groups.push({x0:x,x1:x});
+  });
+  /* 음표 기둥 걸러 내기: 기둥은 위나 아래 끝 바로 옆에 음표 머리가 붙어 있다. 세로줄 끝의 옆은 오선 줄뿐이다 */
+  var bw=Math.max(4,Math.round(H*0.3)),bh=Math.max(4,Math.round(H*0.13));
+  function dark(xa,xb,ya,yb){
+    var n=0,t=0;
+    for(var y=Math.max(0,ya);y<=yb;y++)for(var x=Math.max(0,xa);x<=Math.min(w-1,xb);x++){var p=(y*w+x)*4;if(p+2>=d.length)continue;t++;if((d[p]*3+d[p+1]*6+d[p+2])/10<150)n++;}
+    return t?n/t:0;
+  }
+  return groups.filter(function(g){
+    if(g.x1-g.x0>H*0.9)return false;
+    var ends=[sy.top,sy.bottom];
+    for(var k=0;k<2;k++){
+      if(dark(g.x0-bw,g.x0-2,ends[k]-bh,ends[k]+bh)>0.55)return false;
+      if(dark(g.x1+2,g.x1+bw,ends[k]-bh,ends[k]+bh)>0.55)return false;
+    }
+    return true;
+  }).map(function(g){return Math.round((g.x0+g.x1)/2);});
+}
+function systemNear(pageY){
+  var y=pageY-S.pad,best=null,bd=1e9;
+  systems.forEach(function(s){
+    var sh=s.bottom-s.top,dd=y<s.top?s.top-y:(y>s.bottom?y-s.bottom:0);
+    if(dd<bd&&dd<sh*3.2){bd=dd;best=s;}
+  });
+  return best;
+}
+/* 마디 머리 자리: 첫 마디는 음자리표 뒤, 나머지는 세로줄 바로 뒤 */
+function measureStarts(s){
+  var sh=s.bottom-s.top,xs=[s.left+sh*2.0];
+  (s.bars||[]).forEach(function(b){
+    if(b-s.left<sh*0.3||s.right-b<sh*0.6)return;
+    var x=b+sh*0.12;
+    if(x-xs[xs.length-1]>sh*1.5)xs.push(x);
+  });
+  return xs;
+}
+/* 오선 위나 아래에서 글자가 가장 적게 겹치는 높이를 찾는다. 오선에서 가까운 쪽부터 훑어서 빈 줄이 나오면 거기, 없으면 가장 덜 겹치는 줄 */
+function quietLane(s,x,w,h,above){
+  var sh=s.bottom-s.top,fb=above?s.top-sh*1.5-h:s.bottom+sh*0.22;
+  var x0=Math.max(0,Math.floor(x)),x1=Math.min(W,Math.ceil(x+w));
+  var y0=Math.max(0,Math.floor(above?s.top-sh*3.2:s.bottom+sh*0.08)),y1=Math.min(imgH,Math.ceil(above?s.top-sh*0.08:s.bottom+sh*3.2));
+  var H=Math.round(h),n=y1-y0,ww=x1-x0;
+  if(!base||ww<2||n<H+1)return fb;
+  var d;try{d=base.getContext("2d",{willReadFrequently:true}).getImageData(x0,y0,ww,n).data;}catch(e){return fb;}
+  var pre=[0];
+  for(var y=0;y<n;y++){var c=0;for(var i=0;i<ww;i++){var p=(y*ww+i)*4;if((d[p]*3+d[p+1]*6+d[p+2])/10<170)c++;}pre.push(pre[y]+c);}
+  var best=0,bestInk=1e9,quiet=ww*H*0.004;
+  for(var k=0;k<=n-H;k++){
+    var i0=above?n-H-k:k,ink=pre[i0+H]-pre[i0];
+    if(ink<=quiet)return y0+i0;
+    if(ink<bestInk){bestInk=ink;best=i0;}
+  }
+  return y0+best;
+}
+/* 마디 경계: 단 왼쪽 끝, 찾은 세로줄들, 단 오른쪽 끝 */
+function measureEdges(s){
+  var sh=s.bottom-s.top,e=[s.left];
+  (s.bars||[]).forEach(function(b){if(b-e[e.length-1]>sh*1.5&&s.right-b>sh*0.6)e.push(b);});
+  e.push(s.right);return e;
+}
+function measureIndex(e,x){for(var i=0;i<e.length-1;i++)if(x<e[i+1])return i;return e.length-2;}
+/* a번째부터 b번째 마디까지 칠한다. toggle이면 이미 같은 색으로 칠해진 마디는 지운다 */
+function paintMeasures(si,a,b,color,toggle){
+  var s=systems[si];if(!s)return;
+  var sh=s.bottom-s.top,e=measureEdges(s);
+  for(var i=Math.max(0,Math.min(a,b));i<=Math.min(e.length-2,Math.max(a,b));i++)(function(x0,x1){
+    var ex=null;S.items.forEach(function(it){if(it.type==="hl"&&it.bar&&it.si===si&&Math.abs(it.x-x0)<3)ex=it;});
+    if(ex){if(toggle&&ex.color===color)S.items=S.items.filter(function(x){return x!==ex;});else ex.color=color;}
+    else S.items.push({id:nextId++,type:"hl",bar:true,si:si,x:x0,y:s.top-sh*0.3,w:x1-x0,h:sh*1.6,color:color});
+  })(e[i],e[i+1]);
+}
+function nearest(xs,x){var b=x,bd=1e9;xs.forEach(function(v){var dd=Math.abs(v-x);if(dd<bd){bd=dd;b=v;}});return b;}
+function systemAt(pageY){
+  var y=pageY-S.pad;
+  for(var i=0;i<systems.length;i++){
+    var s=systems[i],sh=s.bottom-s.top;
+    if(y>=s.top-sh*0.9&&y<=s.bottom+sh*0.9)return s;
+  }
+  return null;
+}
+
+/* ---------- 예시와 불러오기 ---------- */
+function makeSample(){
+  var c=document.createElement("canvas");c.width=1240;c.height=1500;
+  var g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+  g.fillStyle="#222";g.textAlign="center";g.font="600 44px "+BODY;
+  g.fillText("예시 악보",620,84);
+  g.fillStyle="#8a93a3";g.font="400 24px "+BODY;
+  g.fillText("악보 이미지를 불러오면 이 자리에 들어갑니다",620,128);
+  g.fillStyle="#222";
+  for(var s=0;s<6;s++){
+    var y0=230+s*205;
+    for(var l=0;l<5;l++)g.fillRect(120,y0+l*12,1040,2);
+    for(var b=0;b<=4;b++)g.fillRect(120+b*260-(b===4?2:0),y0,2,50);
+    g.fillStyle="#c5cbd6";
+    for(var q=0;q<4;q++)g.fillRect(150+q*260,y0+92,200,6);
+    g.fillStyle="#222";
+  }
+  return c;
+}
+function setBase(canvas){
+  base=canvas;W=canvas.width;imgH=canvas.height;systems=detectSystems(canvas);
+  S.pad=Math.round(W*Number($("pad").value)/100);
+  S.items=[{id:nextId++,type:"bpm",x:W*0.045,y:W*0.018,s:1},{id:nextId++,type:"form",x:W/2,y:W*0.075,s:1}];
+  S.form=[];S.secs={};selId=null;selEntry=-1;undoStack=[];
+}
+function addLabelAt(sys,text){
+  ctx.font=fnt(W*0.047);
+  var tw=ctx.measureText(text).width,sz=W*0.047,x=sys.left-W*0.012-tw,y=(sys.top+sys.bottom)/2-sz*0.56;
+  if(x<W*0.006){x=Math.max(W*0.006,sys.left*0.3);y=sys.top-sz*1.3;}
+  var it={id:nextId++,type:"label",x:x,y:y,text:text,color:null,s:1};
+  S.items.push(it);sec(text);return it;
+}
+/* 줄 중간 마디에서 시작하는 구간: 그 마디 머리 위, 덜 겹치는 높이에 작게 붙인다 */
+function addMidLabel(sys,x,text){
+  var sc=0.62,sz=W*0.047*sc;ctx.font=fnt(sz);
+  var tw=ctx.measureText(text).width,pd=sz*0.16;
+  var y=quietLane(sys,x-pd,tw+pd*2,sz*1.12+pd*1.2,true)+pd*0.7;
+  var it={id:nextId++,type:"label",x:x,y:y,text:text,color:null,s:sc,mid:true};
+  S.items.push(it);sec(text);return it;
+}
+/* 그 단의 n번째 마디(0부터) 머리의 x. 찾은 마디 수가 다르면 비율로 어림한 뒤 가장 가까운 마디 머리에 맞춘다 */
+function barX(sys,n,total){
+  var st=measureStarts(sys);
+  if(st.length===total&&st[n]!==undefined)return st[n];
+  return nearest(st,sys.left+(sys.right-sys.left)*n/Math.max(1,total));
+}
+function labelAtStart(i,x,first){
+  var sys=systems[i],sh=sys.bottom-sys.top;
+  return S.items.some(function(l){
+    if(l.type!=="label"||labelSys(l)!==i)return false;
+    return first?l.x<sys.left+sh:Math.abs(l.x-x)<sh*1.5;
+  });
+}
+function newEntry(key,verse,custom){
+  var bars=(!custom&&isInst(key)&&S.secs[key])?S.secs[key].bars||0:0;
+  return {key:key,verse:verse||0,custom:!!custom,rep:1,bars:bars,extra:0,cues:[]};
+}
+function loadExample(){
+  openDoc(makeSample(),"",true);
+  S.bpm="63";
+  if(systems.length>=5){
+    addLabelAt(systems[0],"V");addLabelAt(systems[2],"C");addLabelAt(systems[4],"B");
+    S.secs.V.verses=2;
+    paintMeasures(3,0,99,"auto",false);
+  }
+  var f=[newEntry("Intro"),newEntry("V",1),newEntry("C"),newEntry("Inter"),newEntry("V",2),newEntry("C"),newEntry("B"),newEntry("C")];
+  f[0].bars=8;f[3].bars=4;f[3].cues=["물고"];f[4].cues=["band in"];f[5].rep=2;f[7].rep="inf";
+  S.form=f;
+}
+
+/* ---------- 되돌리기 ---------- */
+function snapshot(){
+  return JSON.stringify({pad:S.pad,bpm:S.bpm,title:S.title,key:S.key,toKey:S.toKey||"",fscale:S.fscale,form:S.form,secs:S.secs,
+    items:S.items.map(function(it){var o={};for(var k in it)if(k.charAt(0)!=="_")o[k]=it[k];return o;})});
+}
+function pushUndo(){undoStack.push(snapshot());if(undoStack.length>60)undoStack.shift();}
+function undo(){
+  var s=undoStack.pop();if(!s)return;
+  var o=JSON.parse(s);S.pad=o.pad;S.bpm=o.bpm;S.title=o.title;S.key=o.key;S.toKey=o.toKey||"";S.fscale=o.fscale;S.form=o.form;S.secs=o.secs;S.items=o.items;
+  selId=null;if(selEntry>=S.form.length)selEntry=S.form.length-1;
+  syncInputs();refreshSongs();refreshAll(true);
+}
+function syncInputs(){
+  $("bpm").value=S.bpm;$("title").value=S.title;$("fromKey").value=S.key;$("toKey").value=S.toKey||"";
+  $("fsize").value=Math.round(S.fscale*100);$("pad").value=Math.round(S.pad/W*100);
+}
+
+/* ---------- 손가락·마우스 ---------- */
+function mode(){
+  if(eraseOn)return "erase";
+  if(moveOn)return "move";
+  if(paintOn)return "paint";
+  if(step===1)return sub1;
+  if(step===2||step===3)return "pick";
+  if(step===4)return "sticker";
+  if(step===5)return sub5;
+  return "move";
+}
+function pt(e){var r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height};}
+function hit(p,placedOnly){
+  var order=placedOnly?["note","label","xm","hair","hl","white"]:["form","bpm","note","label","xm","hair","hl","white"],m=W/120;
+  for(var o=0;o<order.length;o++){
+    for(var i=S.items.length-1;i>=0;i--){
+      var it=S.items[i],b=it._bb;
+      if(it.type!==order[o]||!b)continue;
+      if(p.x>=b.x-m&&p.x<=b.x+b.w+m&&p.y>=b.y-m&&p.y<=b.y+b.h+m)return it;
+    }
+  }
+  return null;
+}
+function nearHandle(it,p){
+  var b=it._bb;if(!b)return false;
+  var dx=p.x-(b.x+b.w),dy=p.y-(b.y+b.h);return Math.sqrt(dx*dx+dy*dy)<W/35;
+}
+function wantsGesture(p){
+  var m=mode();
+  if(m==="hl"||m==="white")return true;
+  if(m==="paint")return !!systemAt(p.y);
+  if(m==="move"){var sel=selected();if(sel&&BOXED[sel.type]&&nearHandle(sel,p))return true;return !!hit(p);}
+  return false;
+}
+cv.addEventListener("touchstart",function(e){
+  if(e.touches.length!==1)return;
+  if(wantsGesture(pt(e.touches[0])))e.preventDefault();
+},{passive:false});
+cv.addEventListener("pointerdown",function(e){
+  if(e.button!==undefined&&e.button!==0)return;
+  var p=pt(e),m=mode();
+  if(m==="move"){
+    var sel=selected();
+    if(sel&&BOXED[sel.type]&&nearHandle(sel,p)){pushUndo();drag={mode:"resize",it:sel};}
+    else{
+      var it=hit(p);selId=it?it.id:null;
+      if(it){pushUndo();drag={mode:"move",it:it,dx:p.x-it.x,dy:p.y-it.y,moved:false};}
+    }
+  }else if(m==="paint"){
+    var ps=systemAt(p.y);
+    if(ps)drag={mode:"paint",si:systems.indexOf(ps),i0:measureIndex(measureEdges(ps),p.x)};
+    else setTip("오선 위를 눌러 주세요. 오선을 찾지 못한 악보에서는 5번의 형광펜을 쓰세요.");
+  }else if(m==="hl"||m==="white"){
+    pushUndo();
+    var n={id:nextId++,type:m,x:p.x,y:p.y-S.pad,w:0,h:0,color:m==="hl"?paintColor:"auto"};
+    S.items.push(n);selId=n.id;
+    drag={mode:"draw",it:n,x0:p.x,y0:p.y,sys:m==="hl"?systemAt(p.y):null};
+  }else{
+    drag={mode:"tap",x0:p.x,y0:p.y};
+  }
+  if(drag){try{cv.setPointerCapture(e.pointerId);}catch(err){}}
+  render();
+});
+cv.addEventListener("pointermove",function(e){
+  if(!drag||drag.mode==="tap"||drag.mode==="paint")return;
+  var p=pt(e),it=drag.it;
+  if(drag.mode==="move"){it.x=p.x-drag.dx;it.y=p.y-drag.dy;drag.moved=true;}
+  else if(drag.mode==="resize"){it.w=Math.max(W/60,p.x-it.x);it.h=Math.max(W/100,p.y-(it.y+S.pad));}
+  else if(drag.mode==="draw"){
+    it.x=Math.min(drag.x0,p.x);it.w=Math.abs(p.x-drag.x0);
+    if(drag.sys){var sh=drag.sys.bottom-drag.sys.top;it.y=drag.sys.top-sh*0.3;it.h=sh*1.6;}
+    else{it.y=Math.min(drag.y0,p.y)-S.pad;it.h=Math.abs(p.y-drag.y0);}
+  }
+  render();
+});
+function endDrag(e,cancelled){
+  if(!drag)return;
+  var d=drag;drag=null;
+  if(d.mode==="draw"){
+    if(d.it.w<W/80||d.it.h<W/200){S.items=S.items.filter(function(x){return x!==d.it;});undoStack.pop();selId=null;}
+  }else if(d.mode==="move"&&!d.moved){undoStack.pop();}
+  else if(d.mode==="paint"){
+    if(!cancelled){
+      var i1=measureIndex(measureEdges(systems[d.si]),pt(e).x);
+      pushUndo();paintMeasures(d.si,d.i0,i1,paintColor,d.i0===i1);selId=null;
+    }
+  }
+  else if(d.mode==="tap"&&!cancelled){
+    var p=pt(e);
+    if(Math.abs(p.x-d.x0)<W/60&&Math.abs(p.y-d.y0)<W/60)tapAt(p);
+  }
+  render();
+}
+cv.addEventListener("pointerup",function(e){endDrag(e,false);});
+cv.addEventListener("pointercancel",function(e){endDrag(e,true);});
+
+function tokenAt(p){
+  var f=null;S.items.forEach(function(it){if(it.type==="form")f=it;});
+  if(!f||!f._tok)return null;
+  for(var i=0;i<f._tok.length;i++){var b=f._tok[i];if(p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h)return b;}
+  return null;
+}
+function curLabelText(){
+  var c=$("labelCustom").value.trim();if(c)return c;
+  return curLabel+(isInst(curLabel)?"":$("kindNum").value);
+}
+function tapAt(p){
+  var m=mode(),tk=tokenAt(p);
+  if(m==="erase"){
+    if(tk&&S.form[tk.i]&&S.form[tk.i].cues.length){pushUndo();S.form[tk.i].cues=[];refreshEntries();return;}
+    var victim=hit(p,true);
+    if(victim){pushUndo();S.items=S.items.filter(function(x){return x!==victim;});if(selId===victim.id)selId=null;refreshAll(false);}
+    return;
+  }
+  if(m==="pick"){if(tk){selEntry=tk.i;refreshEntries();}return;}
+  if(m==="sticker"){
+    var st=$("stkCustom").value.trim()||curSticker;if(!st)return;
+    if(tk){pushUndo();toggleCue(tk.i,st);return;}
+    pushUndo();placeSticker(p,st);return;
+  }
+  if(m==="label"){
+    var text=curLabelText();if(!text)return;
+    pushUndo();
+    var bars=Number($("instBars").value)||0,ch=$("instChords").value.trim(),it;
+    if(isInst(text)&&ch){
+      it={id:nextId++,type:"note",x:p.x,y:p.y-S.pad-W*0.02,text:text+"  "+ch,color:kindColor(text),s:1.5};
+      S.items.push(it);sec(text).chords=ch;ensureFonts(ch);
+    }else{
+      var sys=systemAt(p.y);
+      if(sys){
+        /* 첫 마디 쪽을 누르면 단 왼쪽에, 줄 중간 마디를 누르면 그 마디 머리 위에 붙는다 */
+        var sts=measureStarts(sys),mx=nearest(sts,p.x);
+        it=(sts.length>1&&mx!==sts[0])?addMidLabel(sys,mx,text):addLabelAt(sys,text);
+      }
+      else{it={id:nextId++,type:"label",x:p.x,y:p.y-S.pad-W*0.025,text:text,color:null,s:1};S.items.push(it);sec(text);}
+    }
+    if(isInst(text)&&bars)sec(text).bars=bars;
+    selId=it.id;ensureFonts(text);refreshAll(false);return;
+  }
+  if(m==="note"){
+    var t=$("noteText").value.trim();
+    if(!t){setTip("메모 내용을 먼저 적어 주세요.");return;}
+    pushUndo();
+    var n={id:nextId++,type:"note",x:p.x,y:p.y-S.pad-W*0.012,text:t,color:"auto",s:1};
+    S.items.push(n);selId=n.id;ensureFonts(t);
+  }
+}
+/* 스티커는 정해진 자리에만 붙는다: 가장 가까운 단의 마디 머리, 오선 위쪽 줄이나 아래쪽 줄.
+   <, >는 한 마디 너비로, x는 가장 가까운 세로줄 위에 놓인다. 단을 못 찾은 악보에서만 누른 자리에 붙는다 */
+function placeSticker(p,st){
+  var s=systemNear(p.y),y=p.y-S.pad,sz=W*0.024,it;
+  if(!s){
+    if(st==="<"||st===">"){var w0=W*0.2,h0=W*0.036;it={type:"hair",dir:st,x:p.x-w0/2,y:y-h0/2,w:w0,h:h0,color:"auto"};}
+    else if(st==="x"){var z0=W*0.045;it={type:"xm",x:p.x-z0/2,y:y-z0/2,w:z0,h:z0,color:"auto"};}
+    else it={type:"note",x:p.x,y:y-W*0.012,text:st,color:"auto",s:1};
+  }else{
+    var sh=s.bottom-s.top,above=y<(s.top+s.bottom)/2;
+    if(st==="x"){
+      var bx=nearest((s.bars&&s.bars.length)?s.bars:[p.x],p.x),z=sh*1.15;
+      it={type:"xm",x:bx-z/2,y:(s.top+s.bottom)/2-z/2,w:z,h:z,color:"auto"};
+    }else{
+      var x=nearest(measureStarts(s),p.x);
+      if(st==="<"||st===">"){
+        var nx=null;(s.bars||[]).forEach(function(b){if(b>x+sh*0.6&&(nx===null||b<nx))nx=b;});
+        var w=nx?nx-x-sh*0.15:W*0.2,h=sh*0.42;
+        it={type:"hair",dir:st,x:x,y:quietLane(s,x,w,h,above),w:w,h:h,color:"auto"};
+      }else{
+        ctx.font=fnt(sz);
+        var tw=ctx.measureText(st).width,ty=quietLane(s,x,tw,sz*1.1,above);
+        /* 같은 자리에 이미 붙은 스티커가 있으면 그 오른쪽에 잇는다 */
+        S.items.filter(function(o){return o.type==="note"&&Math.abs(o.y-ty)<sz*0.9;}).sort(function(a,b){return a.x-b.x;}).forEach(function(o){
+          ctx.font=fnt(sz*(o.s||1));var ow=ctx.measureText(o.text).width;
+          if(o.x<=x+sz*0.3&&o.x+ow>x-sz*0.2){x=o.x+ow+sz*0.6;ty=o.y;}
+        });
+        it={type:"note",x:x,y:ty,text:st,color:"auto",s:1};
+      }
+    }
+  }
+  if(it.type==="note")ensureFonts(st);
+  it.id=nextId++;S.items.push(it);selId=it.id;
+}
+function toggleCue(i,text){
+  var e=S.form[i];if(!e)return;
+  var k=e.cues.indexOf(text);
+  if(k>=0)e.cues.splice(k,1);else e.cues.push(text);
+  selEntry=i;ensureFonts(text);refreshEntries();render();
+}
+
+/* ---------- 화면 구성 ---------- */
+function setTip(t){$("tip").textContent=t;}
+function press(nodes,fn){Array.prototype.forEach.call(nodes,function(n){n.setAttribute("aria-pressed",String(!!fn(n)));});}
+function refreshMode(){
+  var m=mode();
+  $("moveBtn").setAttribute("aria-pressed",String(moveOn));
+  $("eraseBtn").setAttribute("aria-pressed",String(eraseOn));
+  $("paintBtn").setAttribute("aria-pressed",String(paintOn));
+  $("paintRow").hidden=!(m==="paint"||m==="hl");
+  press(document.querySelectorAll("[data-sub5]"),function(b){return b.dataset.sub5===sub5;});
+  cv.style.cursor=m==="move"?"default":(m==="pick"?"pointer":"crosshair");
+  setTip(m==="pick"?TIPS["pick"+step]:(step===6&&!moveOn&&!eraseOn&&!paintOn?TIPS.out:TIPS[m]));
+}
+function setStep(n){
+  step=n;moveOn=false;eraseOn=false;paintOn=false;
+  Array.prototype.forEach.call(document.querySelectorAll(".stepbtn"),function(b){b.setAttribute("aria-selected",String(Number(b.dataset.step)===n));});
+  for(var i=1;i<=6;i++)$("st"+i).hidden=i!==n;
+  $("entryRow").hidden=!(n===2||n===3);
+  var lead=n===6&&exportKind==="lead";
+  leadCv.hidden=!lead;cv.hidden=lead;
+  if(n===2)refreshFormBtns();
+  refreshEntries();refreshMode();render();
+}
+Array.prototype.forEach.call(document.querySelectorAll(".stepbtn"),function(b){b.addEventListener("click",function(){setStep(Number(b.dataset.step));});});
+$("moveBtn").addEventListener("click",function(){moveOn=!moveOn;eraseOn=false;paintOn=false;refreshMode();render();});
+$("eraseBtn").addEventListener("click",function(){eraseOn=!eraseOn;moveOn=false;paintOn=false;selId=null;refreshMode();render();});
+/* 화면을 내려 도구가 위에 붙으면 설명 줄을 숨겨 높이를 줄인다 */
+window.addEventListener("scroll",function(){
+  document.querySelector(".tools").classList.toggle("stuck",$("stickMark").getBoundingClientRect().top<-4);
+},{passive:true});
+$("moreBtn").addEventListener("click",function(){var o=$("more").hidden;$("more").hidden=!o;this.setAttribute("aria-expanded",String(o));});
+$("foldBtn").addEventListener("click",function(){
+  var f=!document.querySelector(".tools").classList.contains("folded");
+  document.querySelector(".tools").classList.toggle("folded",f);
+  this.setAttribute("aria-expanded",String(!f));this.textContent=f?"도구 펴기 ▼":"접기 ▲";
+});
+$("paintBtn").addEventListener("click",function(){paintOn=!paintOn;moveOn=false;eraseOn=false;selId=null;refreshMode();render();});
+Array.prototype.forEach.call(document.querySelectorAll("[data-sub5]"),function(b){b.addEventListener("click",function(){sub5=b.dataset.sub5;moveOn=false;eraseOn=false;paintOn=false;refreshMode();});});
+
+/* 1단계: 구간 고르기 */
+KINDS.concat(INST).forEach(function(k){
+  var b=el("button","chip",k);b.type="button";b.style.color=C[kindColor(k)];b.setAttribute("aria-pressed",String(k===curLabel));
+  b.addEventListener("click",function(){
+    curLabel=k;$("labelCustom").value="";sub1="label";moveOn=false;eraseOn=false;paintOn=false;
+    press(document.querySelectorAll("#kindChips .chip"),function(x){return x===b;});
+    $("instRow").hidden=!isInst(k);
+    $("instBars").value=(S.secs[k]&&S.secs[k].bars)||"";$("instChords").value="";
+    refreshMode();
+  });
+  $("kindChips").appendChild(b);
+});
+
+/* 2단계: 송폼 버튼 */
+function formButtons(){
+  var out=[],seen={};
+  secKeys().forEach(function(k){
+    seen[kindOf(k)]=1;
+    if(isInst(k))return;
+    var sc=S.secs[k]||{verses:1};
+    if(sc.verses>1&&!/\d$/.test(k))for(var v=1;v<=sc.verses;v++)out.push({key:k,verse:v,text:k+v});
+    out.push({key:k,verse:0,text:k});
+  });
+  KINDS.forEach(function(k){if(!seen[k])out.push({key:k,verse:0,text:k});});
+  INST.forEach(function(k){out.push({key:k,verse:0,text:k});});
+  return out;
+}
+function refreshFormBtns(){
+  var box=$("formBtns");box.textContent="";
+  formButtons().forEach(function(d){
+    var b=el("button","chip",d.text);b.type="button";b.style.color=C[kindColor(d.key)];
+    b.addEventListener("click",function(){pushUndo();S.form.push(newEntry(d.key,d.verse,false));selEntry=S.form.length-1;refreshEntries();render();});
+    box.appendChild(b);
+  });
+}
+function addCustomEntry(){
+  var t=$("formCustom").value.trim();if(!t)return;
+  pushUndo();S.form.push(newEntry(t,0,true));selEntry=S.form.length-1;$("formCustom").value="";ensureFonts(t);refreshEntries();render();
+}
+$("formAdd").addEventListener("click",addCustomEntry);
+$("formCustom").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();addCustomEntry();}});
+
+/* 2~4단계 공통: 입력한 송폼 */
+function refreshEntries(){
+  /* 칩을 새로 만들지 않고 고쳐 쓴다: 숫자를 적다가 바로 다른 칩을 눌러도 누름이 사라지지 않게 */
+  var box=$("entryChips"),chips=box.querySelectorAll(".chip");
+  if(chips.length!==S.form.length||!S.form.length){
+    box.textContent="";
+    if(!S.form.length)box.appendChild(el("span","lab","아직 없습니다. 2번에서 순서대로 누르세요."));
+    S.form.forEach(function(e,i){
+      var b=el("button","chip","");b.type="button";
+      b.addEventListener("click",function(){selEntry=i;refreshEntries();render();});
+      box.appendChild(b);
+    });
+    chips=box.querySelectorAll(".chip");
+  }
+  S.form.forEach(function(e,i){
+    var b=chips[i];b.textContent=tokenName(e);b.style.color=C[kindColor(e.key)];b.setAttribute("aria-pressed",String(i===selEntry));
+  });
+  var e=S.form[selEntry],has=!!e;
+  $("entLeft").disabled=!has||selEntry===0;$("entRight").disabled=!has||selEntry===S.form.length-1;$("entDel").disabled=!has;
+  press(document.querySelectorAll("#repBtns [data-rep]"),function(b){return has&&String(e.rep)===b.dataset.rep;});
+  Array.prototype.forEach.call(document.querySelectorAll("#repBtns [data-rep]"),function(b){b.disabled=!has;});
+  $("entBars").disabled=!has||e.custom||!isInst(e.key);$("entBars").value=has&&e.bars?e.bars:"";
+  $("entExtra").disabled=!has||e.custom;$("entExtra").value=has&&e.extra?e.extra:"";
+  press(document.querySelectorAll("#stickers .chip"),function(b){return b.textContent===curSticker&&!$("stkCustom").value.trim();});
+}
+function moveEntry(d){
+  var i=selEntry,j=i+d;if(i<0||j<0||j>=S.form.length)return;
+  pushUndo();var t=S.form[i];S.form[i]=S.form[j];S.form[j]=t;selEntry=j;refreshEntries();render();
+}
+$("entLeft").addEventListener("click",function(){moveEntry(-1);});
+$("entRight").addEventListener("click",function(){moveEntry(1);});
+$("entDel").addEventListener("click",function(){
+  if(selEntry<0)return;pushUndo();S.form.splice(selEntry,1);if(selEntry>=S.form.length)selEntry=S.form.length-1;refreshEntries();render();
+});
+
+/* 3단계: 반복·마디 */
+Array.prototype.forEach.call(document.querySelectorAll("#repBtns [data-rep]"),function(b){
+  b.addEventListener("click",function(){
+    var e=S.form[selEntry];if(!e)return;pushUndo();
+    e.rep=b.dataset.rep==="inf"?"inf":Number(b.dataset.rep);refreshEntries();render();
+  });
+});
+function numInput(id,key,max){
+  $(id).addEventListener("change",function(){
+    var e=S.form[selEntry];if(!e)return;
+    var v=Math.max(0,Math.min(max,Math.round(Number(this.value)||0)));
+    if(v===e[key])return;
+    pushUndo();e[key]=v;refreshEntries();render();
+  });
+}
+numInput("entBars","bars",64);numInput("entExtra","extra",8);
+
+/* 4단계: 세션 스티커 */
+STICKERS.forEach(function(st){
+  var b=el("button","chip stk",st);b.type="button";
+  b.addEventListener("click",function(){curSticker=st;$("stkCustom").value="";moveOn=false;eraseOn=false;paintOn=false;refreshEntries();refreshMode();});
+  $("stickers").appendChild(b);
+});
+$("stkCustom").addEventListener("input",refreshEntries);
+
+/* 칠할 색: 마디 색칠과 형광펜이 쓴다. 라벨·스티커 색은 구간 규칙을 따르고 따로 바꾸지 않는다 */
+var SWNAMES={auto:"자동",orange:"주황",green:"초록",blue:"파랑",red:"빨강",purple:"보라",pink:"분홍",yellow:"노랑",black:"회색"};
+PAINT.forEach(function(k){
+  var b=document.createElement("button");b.type="button";
+  if(k==="auto"){b.className="sw auto";b.textContent="자동";b.title="그 구간 라벨 색을 따라갑니다";}
+  else{b.className="sw";b.style.background=PASTEL[k];b.setAttribute("aria-label",SWNAMES[k]);b.title=SWNAMES[k];}
+  b.setAttribute("aria-pressed",String(k===paintColor));
+  b.addEventListener("click",function(){paintColor=k;press(document.querySelectorAll("#swatches .sw"),function(x){return x===b;});});
+  $("swatches").appendChild(b);
+});
+
+/* 구간 내용 목록 */
+function refreshSecList(force){
+  var keys=secKeys(),sig=keys.join("|");
+  if(!force&&sig===secSig)return;
+  secSig=sig;
+  var box=$("secList");box.textContent="";
+  if(!keys.length){box.appendChild(el("p","empty","아직 구간이 없습니다. 1번에서 구간을 붙이면 여기에 나옵니다."));return;}
+  keys.forEach(function(k){
+    var sc=sec(k),row=el("div","secrow"),nm=el("div","name",k);nm.style.color=C[kindColor(k)];row.appendChild(nm);
+    function field(label,node,cls){var f=el("label","field"+(cls?" "+cls:""));f.appendChild(el("span",null,label));f.appendChild(node);row.appendChild(f);}
+    var v=el("input","inp");v.type="number";v.min=1;v.max=6;v.value=sc.verses;v.id="sec-v-"+k;
+    v.addEventListener("change",function(){pushUndo();sc.verses=Math.max(1,Math.min(6,Math.round(Number(v.value)||1)));v.value=sc.verses;fillLyr();if(step===2)refreshFormBtns();});
+    field("절 수",v);
+    var b=el("input","inp");b.type="number";b.min=0;b.max=64;b.value=sc.bars||"";b.id="sec-b-"+k;
+    b.addEventListener("change",function(){pushUndo();sc.bars=Math.max(0,Math.round(Number(b.value)||0));});
+    field("마디 수",b);
+    var t=el("textarea","inp");t.value=sc.chords;t.id="sec-c-"+k;t.spellcheck=false;t.placeholder="한 줄에 한 단, 마디는 | 로 구분\nE | A B | E/G# | A B";
+    t.rows=Math.max(2,sc.chords.split("\n").length);
+    t.addEventListener("change",function(){pushUndo();sc.chords=t.value.replace(/\s+$/,"");render();});
+    field("코드",t,"f-ch");
+    /* 가사: 절마다 한 칸, 한 줄에 한 단. 이 줄만 다시 그려서 다른 곳을 누르던 손이 끊기지 않게 한다 */
+    var lyr=el("div","lyrs");row.appendChild(lyr);
+    function fillLyr(){
+      lyr.textContent="";
+      if(isInst(k))return;
+      for(var n=0;n<sc.verses;n++)(function(n){
+        var f=el("label","field"),a=el("textarea","inp");
+        f.appendChild(el("span",null,sc.verses>1?("가사 "+(n+1)+"절"):"가사"));
+        a.id="sec-l-"+k+"-"+n;a.value=(sc.lyrics[n]||[]).join("\n");a.rows=Math.max(2,(sc.lyrics[n]||[]).length);
+        a.placeholder="한 줄에 한 단 (코드 줄과 같은 순서)";
+        a.addEventListener("change",function(){pushUndo();sc.lyrics[n]=a.value.split("\n").map(function(x){return x.trim();});render();});
+        f.appendChild(a);lyr.appendChild(f);
+      })(n);
+    }
+    fillLyr();
+    box.appendChild(row);
+  });
+}
+function refreshAll(force){refreshSecList(force);if(step===2)refreshFormBtns();refreshEntries();refreshMode();render();}
+
+/* ---------- 곡 탭 ---------- */
+function refreshSongs(){
+  var box=$("songChips"),chips=box.querySelectorAll(".songchip");
+  if(chips.length!==docs.length){
+    box.textContent="";
+    docs.forEach(function(d,i){
+      var b=el("button","songchip","");b.type="button";
+      b.addEventListener("click",function(){showDoc(i);});
+      box.appendChild(b);
+    });
+    chips=box.querySelectorAll(".songchip");
+  }
+  docs.forEach(function(d,i){
+    var t=(i===cur?S.title:d.S.title)||(d.example?"예시 악보":"제목 없음");
+    chips[i].textContent=(i+1)+". "+t;chips[i].setAttribute("aria-pressed",String(i===cur));
+  });
+  var many=docs.length>1;
+  $("songLeft").disabled=!many||cur===0;$("songRight").disabled=!many||cur===docs.length-1;
+  $("analyzeAll").hidden=!many;$("scopeBox").hidden=!many;
+  if(!many&&scope!=="one")setScope("one");
+}
+function moveSong(dlt){
+  var j=cur+dlt;if(j<0||j>=docs.length)return;
+  var t=docs[cur];docs[cur]=docs[j];docs[j]=t;cur=j;refreshSongs();
+}
+$("songLeft").addEventListener("click",function(){moveSong(-1);});
+$("songRight").addEventListener("click",function(){moveSong(1);});
+$("songClose").addEventListener("click",function(){
+  if(docs.length<=1){docs=[];cur=-1;loadExample();showDoc(0);return;}
+  docs.splice(cur,1);var n=Math.min(cur,docs.length-1);cur=-1;showDoc(n);
+});
+function setScope(v){
+  scope=v;press(document.querySelectorAll("[data-scope]"),function(x){return x.dataset.scope===v;});
+  $("saveJpg").disabled=v==="all";
+  if(v==="all")setTip("전체 곡은 곡 순서대로 PDF 한 파일로 묶입니다. JPG는 곡마다 따로 저장하세요.");
+}
+Array.prototype.forEach.call(document.querySelectorAll("[data-scope]"),function(b){b.addEventListener("click",function(){setScope(b.dataset.scope);});});
+
+/* ---------- 글꼴 ---------- */
+function ensureFonts(text){
+  if(!document.fonts||!document.fonts.load)return;
+  var t=text||"가";
+  Promise.all([document.fonts.load("40px Anton","BPM"),document.fonts.load('40px "Black Han Sans"',t),document.fonts.load('600 30px "IBM Plex Sans KR"',t)]).then(render,render);
+}
+
+/* ---------- 곡 정보 입력 ---------- */
+var typing=null;
+function onInfo(key,elm){
+  if(!typing)pushUndo();
+  clearTimeout(typing);typing=setTimeout(function(){typing=null;},1200);
+  S[key]=elm.value;ensureFonts(elm.value);render();
+}
+$("bpm").addEventListener("input",function(){onInfo("bpm",this);});
+$("title").addEventListener("input",function(){onInfo("title",this);refreshSongs();});
+$("fromKey").addEventListener("change",function(){pushUndo();S.key=this.value;render();});
+$("toKey").addEventListener("change",function(){pushUndo();S.toKey=this.value;render();});
+[["fromKey","원키 고르기"],["toKey","원키 그대로"]].forEach(function(d){
+  var o=el("option",null,d[1]);o.value="";$(d[0]).appendChild(o);
+  KEYS.forEach(function(k){var x=el("option",null,k);x.value=k;$(d[0]).appendChild(x);});
+});
+$("fsize").addEventListener("input",function(){S.fscale=Number(this.value)/100;render();});
+$("pad").addEventListener("input",function(){S.pad=Math.round(W*Number(this.value)/100);render();});
+$("zoom").addEventListener("change",function(){cv.style.width=leadCv.style.width=(Number(this.value)*100)+"%";});
+$("undo").addEventListener("click",undo);
+$("del").addEventListener("click",removeSelected);
+function removeSelected(){
+  var sel=selected();
+  if(!sel){setTip("지우개를 켜고 지울 것을 누르거나, 이동을 누른 뒤 고르고 삭제를 누르세요.");return;}
+  if(sel.type==="bpm"){setTip("BPM은 입력 칸을 비우면 사라집니다.");return;}
+  if(sel.type==="form"){setTip("송폼은 2번에서 구간을 빼면 줄어듭니다.");return;}
+  pushUndo();S.items=S.items.filter(function(x){return x!==sel;});selId=null;refreshAll(false);
+}
+function scaleSelected(k){
+  var sel=selected();
+  if(!sel){setTip("이동을 누른 뒤 크기를 바꿀 것을 먼저 누르세요.");return;}
+  pushUndo();
+  if(BOXED[sel.type]){var nh=sel.h*k;sel.y-=(nh-sel.h)/2;sel.h=nh;if(sel.type!=="hl"&&sel.type!=="white"){var nw=sel.w*k;sel.x-=(nw-sel.w)/2;sel.w=nw;}}
+  else sel.s=Math.max(0.4,Math.min(4,(sel.s||1)*k));
+  render();
+}
+$("bigger").addEventListener("click",function(){scaleSelected(1.12);});
+$("smaller").addEventListener("click",function(){scaleSelected(1/1.12);});
+document.addEventListener("keydown",function(e){
+  var tag=(e.target.tagName||"").toLowerCase();
+  if(tag==="input"||tag==="select"||tag==="textarea")return;
+  if(e.key==="Delete"||e.key==="Backspace"){removeSelected();e.preventDefault();}
+  else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){undo();e.preventDefault();}
+});
+function readImage(f){
+  return new Promise(function(res,rej){
+    var url=URL.createObjectURL(f),im=new Image();
+    im.onload=function(){
+      var k=Math.min(1,1600/im.naturalWidth),c=document.createElement("canvas");
+      c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
+      var g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);
+      URL.revokeObjectURL(url);res(c);
+    };
+    im.onerror=function(){URL.revokeObjectURL(url);rej(new Error("image"));};
+    im.src=url;
+  });
+}
+$("file").addEventListener("change",function(){
+  var files=Array.prototype.slice.call(this.files||[]);this.value="";
+  if(!files.length)return;
+  if(docs.length===1&&docs[0].example){docs=[];cur=-1;}
+  var first=docs.length,bad=0;
+  files.reduce(function(p,f){
+    return p.then(function(){return readImage(f).then(function(c){openDoc(c,f.name.replace(/\.[^.]+$/,""),false);},function(){bad++;});});
+  },Promise.resolve()).then(function(){
+    var added=docs.length-first,msg;
+    if(!docs.length){loadExample();showDoc(0);}
+    else if(added){cur=-1;setStep(1);showDoc(first);}
+    if(!added)msg="파일을 열 수 없습니다. JPG나 PNG 이미지로 다시 불러와 주세요.";
+    else if(added===1)msg=systems.length?("오선 "+systems.length+"단을 찾았습니다. "+howto()):"오선을 찾지 못했습니다. 구간과 형광 띠는 직접 자리를 잡아 주세요.";
+    else msg="악보 "+added+"장을 불러왔습니다. 위의 곡 버튼으로 오가며 작업하세요."+(canAnalyze()?" 전체 분석으로 한꺼번에 읽을 수 있습니다.":"");
+    if(added&&bad)msg+=" 열 수 없는 파일 "+bad+"개는 건너뛰었습니다.";
+    $("anStatus").textContent=msg;
+  });
+});
+
+/* ---------- 분석 (Claude에게 악보 읽기 요청) ---------- */
+/* Claude 밖(일반 웹 주소)에서 열린 경우: 저장은 브라우저가 직접 하고, 분석은 팀이 나눠 쓰는 API 키로 Anthropic에 직접 요청한다 */
+var STANDALONE=!(window.claude&&typeof window.claude.use==="function");
+var KEY_NAME="conti.apiKey",MODEL="claude-sonnet-5-5",memKey="";
+try{var qm=new URLSearchParams(location.search).get("model");if(qm&&/^claude-[a-z0-9.-]+$/.test(qm))MODEL=qm;}catch(e){}
+function getKey(){try{return localStorage.getItem(KEY_NAME)||memKey;}catch(e){return memKey;}}
+function setKey(v){memKey=v;try{if(v)localStorage.setItem(KEY_NAME,v);else localStorage.removeItem(KEY_NAME);}catch(e){}}
+function canAnalyze(){return !STANDALONE||!!getKey();}
+function howto(){return canAnalyze()?"분석을 누르거나 1번에서 구간을 직접 붙이세요.":"1번에서 구간을 직접 붙이세요.";}
+function showKeyBox(open){
+  $("keyBox").hidden=!open;$("keyClear").hidden=!getKey();
+  if(open){$("apiKey").value="";$("apiKey").focus();}
+}
+function keyHint(){
+  $("anStatus").textContent=getKey()?"분석을 누르면 구간, 코드, 가사, 절 수, BPM을 악보에서 읽어 옵니다. 틀린 곳은 아래에서 고칠 수 있습니다.":
+    "자동 분석은 팀에서 받은 분석 키를 넣어야 쓸 수 있습니다. 키가 없어도 1번에서 구간을 직접 붙이면 나머지는 다 됩니다.";
+}
+if(STANDALONE){
+  $("keyBtn").hidden=false;
+  $("lead-in").textContent="악보를 여러 장 올려 곡마다 1번부터 6번까지 차례로 누르면 콘티 악보와 리드시트가 나옵니다. 악보는 어디에도 저장되지 않고, 분석을 누를 때만 악보 이미지가 Anthropic(Claude를 만든 회사)으로 전송됩니다. 페이지를 닫으면 작업이 사라지니 끝낼 때마다 저장하세요.";
+  keyHint();
+  $("keyBtn").addEventListener("click",function(){showKeyBox($("keyBox").hidden);});
+  $("keySave").addEventListener("click",function(){
+    var v=$("apiKey").value.trim();
+    if(!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(v)){$("anStatus").textContent="키 모양이 맞지 않습니다. sk-ant-로 시작하는 키를 통째로 붙여 넣으세요.";return;}
+    setKey(v);showKeyBox(false);$("anStatus").textContent="키를 저장했습니다. 악보를 불러와 분석을 누르세요.";
+  });
+  $("apiKey").addEventListener("keydown",function(e){if(e.key==="Enter")$("keySave").click();});
+  $("keyClear").addEventListener("click",function(){setKey("");showKeyBox(false);keyHint();});
+}
+function blobB64(b){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(",")[1]);};r.onerror=function(){rej({code:"network"});};r.readAsDataURL(b);});}
+/* 브라우저에서 Anthropic Messages API를 직접 부른다. 답에서 JSON 객체만 떼어 돌려준다 */
+function directJson(key,prompt,blobs,signal){
+  return Promise.all(blobs.map(blobB64)).then(function(b64){
+    var content=b64.map(function(d){return {type:"image",source:{type:"base64",media_type:"image/jpeg",data:d}};});
+    content.push({type:"text",text:prompt});
+    return fetch("https://api.anthropic.com/v1/messages",{method:"POST",signal:signal,
+      headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+      body:JSON.stringify({model:MODEL,max_tokens:8000,messages:[{role:"user",content:content}]})});
+  }).then(function(r){
+    return r.json().catch(function(){return null;}).then(function(j){
+      if(!r.ok){
+        var m=(j&&j.error&&j.error.message)||"";
+        throw {code:r.status===401?"bad_key":/credit balance/i.test(m)?"no_credit":r.status===429||r.status===529?"rate_limited":r.status===404?"bad_model":r.status===403?"bad_key":r.status===413?"image_rejected":"api",detail:m};
+      }
+      if(!j||j.stop_reason==="refusal")throw {code:"refused"};
+      var text=(j.content||[]).filter(function(t){return t.type==="text";}).map(function(t){return t.text;}).join("");
+      var a=text.indexOf("{"),b=text.lastIndexOf("}");
+      if(a<0||b<=a)throw {code:"invalid_json"};
+      try{return JSON.parse(text.slice(a,b+1));}catch(e){throw {code:"invalid_json"};}
+    });
+  },function(e){throw (e&&e.code)?e:{code:(e&&e.name==="AbortError")?"cancelled":"network"};});
+}
+/* 분석 통로: Claude 안에서는 플랫폼 기능, 밖에서는 직접 요청. maxSide는 보내기 전 줄일 긴 변 크기 */
+function engine(){
+  if(STANDALONE){
+    var k=getKey();if(!k)return Promise.reject({code:"no_key"});
+    return Promise.resolve({maxCount:4,maxSide:1600,json:function(p,blobs,signal){return directJson(k,p,blobs,signal);}});
+  }
+  return cap("sample").then(function(sample){
+    if(!sample)throw {code:"none"};
+    return sample.limits().catch(function(){return null;}).then(function(lim){
+      if(!lim||!lim.images)throw {code:"images_unavailable"};
+      return {maxCount:lim.images.maxCount,maxSide:0,json:function(p,blobs,signal){return sample.json(p,{images:blobs,modelTier:"complex",signal:signal});}};
+    });
+  });
+}
+var capCache={};
+function cap(name){
+  if(!capCache[name])capCache[name]=(window.claude&&typeof window.claude.use==="function")?window.claude.use(name).catch(function(){return null;}):Promise.resolve(null);
+  return capCache[name];
+}
+function toBlob(canvas,type,q){return new Promise(function(res){canvas.toBlob(res,type,q);});}
+function strips(maxCount,systems,imgH){
+  var n=systems.length,k=Math.max(1,Math.min(maxCount||1,Math.ceil(n/3))),out=[];
+  if(n<2||k===1)return [{y0:0,y1:imgH,count:n}];
+  var per=Math.ceil(n/k);
+  for(var a=0;a<n;a+=per){
+    var b=Math.min(n,a+per),sh=systems[a].bottom-systems[a].top;
+    var y0=a===0?0:Math.max(systems[a-1].bottom+sh*0.3,systems[a].top-sh*1.5);
+    var y1=b>=n?imgH:Math.max(systems[b-1].bottom+sh*0.3,systems[b].top-sh*1.5);
+    out.push({y0:Math.round(y0),y1:Math.round(y1),count:b-a});
+  }
+  return out;
+}
+function normSection(s){
+  if(s==null)return null;
+  var t=String(s).trim();if(!t)return null;
+  var m=/^(.*?)[\s.]*(\d*)$/.exec(t),nm=m[1].toLowerCase().replace(/[^a-z가-힣]/g,""),num=m[2];
+  if(/^(v|verse|벌스)$/.test(nm))return "V"+num;
+  if(/^(c|chorus|코러스|후렴)$/.test(nm))return "C"+num;
+  if(/^(p|pc|pre|prechorus)$/.test(nm))return "P"+num;
+  if(/^(b|bridge|브릿지)$/.test(nm))return "B"+num;
+  if(/^(tag|t)$/.test(nm))return "Tag";
+  if(/^(ending|end)$/.test(nm))return "Ending";
+  if(/^(intro|ir)$/.test(nm))return "Intro";
+  if(/^(inter|interlude|il|간주)$/.test(nm))return "Inter";
+  if(/^outro$/.test(nm))return "Outro";
+  return t.slice(0,10);
+}
+function applyAnalysis(a){
+  if(!a||typeof a!=="object"||!Array.isArray(a.systems))throw new Error("shape");
+  pushUndo();
+  if(a.title&&typeof a.title==="string")S.title=a.title.slice(0,60);
+  if(a.bpm&&isFinite(Number(a.bpm)))S.bpm=String(Math.round(Number(a.bpm)));
+  if(typeof a.key==="string"){var kk=a.key.trim().replace("♭","b").replace("♯","#");if(kk==="Gb")kk="F#";if(kk==="C#")kk="Db";if(KEYS.indexOf(kk)>=0)S.key=kk;}
+  var cur=null,acc={},order=[];
+  a.systems.forEach(function(sy,i){
+    if(!sy||typeof sy!=="object")return;
+    var segs=(Array.isArray(sy.segments)?sy.segments:[sy]).filter(function(g){return g&&typeof g==="object";}),total=0,at=0;
+    segs.forEach(function(g){g._ms=Array.isArray(g.measures)?g.measures.map(function(x){return String(x).trim()||"-";}):[];total+=g._ms.length;});
+    segs.forEach(function(g){
+      var k=normSection(g.section),sys=systems[i];
+      if(k){
+        cur=acc[k]?null:k;
+        if(cur){acc[k]={verses:1,bars:0,lines:[],lyr:[]};order.push(k);}
+        if(sys){
+          var x0=at===0?sys.left:barX(sys,at,total);
+          if(!labelAtStart(i,x0,at===0)){
+            if(at===0)addLabelAt(sys,k);else addMidLabel(sys,x0,k);
+            if(isInst(k)){
+              var sh=sys.bottom-sys.top,end=at+g._ms.length,x1=end>=total?sys.right:barX(sys,end,total);
+              if(x1-x0>sh){var ed=measureEdges(sys);paintMeasures(i,measureIndex(ed,x0+sh*0.4),measureIndex(ed,x1-sh*0.4),"auto",false);}
+            }
+          }
+        }
+      }
+      at+=g._ms.length;
+      if(!cur)return;
+      var A=acc[cur];
+      A.lines.push(g._ms.join(" | "));A.bars+=g._ms.length;
+      var ly=Array.isArray(g.lyrics)?g.lyrics.map(function(x){return String(x).trim();}):[];
+      A.lyr.push(ly);
+      A.verses=Math.max(A.verses,Math.min(6,Math.round(Number(g.lyricLines)||ly.length||1)));
+    });
+  });
+  order.forEach(function(k){
+    var A=acc[k],sc=sec(k);
+    sc.verses=isInst(k)?1:A.verses;sc.bars=isInst(k)?A.bars:0;sc.chords=A.lines.join("\n");sc.lyrics=[];
+    for(var v=0;v<sc.verses;v++)sc.lyrics.push(A.lyr.map(function(L){return L[v]||L[0]||"";}));
+  });
+  ensureFonts(S.title+order.join(""));
+  var msg="분석했습니다: 구간 "+order.join(", ")+".";
+  if(a.systems.length!==systems.length)msg+=" 읽은 단 수("+a.systems.length+")와 찾은 단 수("+systems.length+")가 달라서 라벨 위치가 어긋날 수 있습니다.";
+  if(!S.bpm)msg+=" BPM이 악보에 없으니 직접 입력하세요.";
+  msg+=" 구간 내용을 펼쳐 코드, 가사, 절 수를 확인하세요.";
+  return msg;
+}
+function analyzeDoc(d){
+  var snap=withDoc(d,function(){return {base:base,W:W,imgH:imgH,sys:systems.slice()};});
+  return engine().then(function(eng){
+    {
+      var parts=strips(eng.maxCount,snap.sys,snap.imgH);
+      return Promise.all(parts.map(function(p){
+        var h=Math.max(1,p.y1-p.y0),k=eng.maxSide?Math.min(1,eng.maxSide/Math.max(snap.W,h)):1;
+        var c=document.createElement("canvas");c.width=Math.max(1,Math.round(snap.W*k));c.height=Math.max(1,Math.round(h*k));
+        c.getContext("2d").drawImage(snap.base,0,p.y0,snap.W,h,0,0,c.width,c.height);
+        return toBlob(c,"image/jpeg",0.9);
+      })).then(function(blobs){
+        var total=snap.sys.length;
+        var prompt="You are reading ONE page of a Korean worship lead sheet: staff notation with chord symbols above the staff and Korean lyrics below it.\n"+
+          "The "+parts.length+" image(s) are consecutive horizontal strips of that page, top to bottom."+
+          (total?" Staff systems (lines of music) per strip: "+parts.map(function(p){return p.count;}).join(", ")+" (total "+total+").":"")+"\n\n"+
+          "Reply with ONLY one JSON object of this shape:\n"+
+          '{"title":string|null,"bpm":number|null,"key":string|null,"systems":[{"segments":[{"section":string|null,"lyricLines":number,"measures":[string],"lyrics":[string]}]}]}\n\n'+
+          "Rules:\n"+
+          "- systems: one entry per staff system, in reading order"+(total?"; there must be exactly "+total+" entries":"")+".\n"+
+          "- segments: normally exactly one per system, covering all its bars. Only when a new section begins in the MIDDLE of a system (for example the chorus starts at the third bar of a line), split that system at that bar: the bars before it are one segment, the bars from it onward are the next segment. Never split for any other reason.\n"+
+          "- section: the name of the section that BEGINS at the first bar of this segment, otherwise null (it continues the previous section). Use only V, C, P (pre-chorus), B (bridge), Tag, Ending, Intro, Inter, Outro. If the sheet prints separate staves for verse 1, verse 2 and so on, use V1, V2. If the sheet prints its own labels (Verse, Chorus, Bridge, Intro, P.C, IR, IL), follow them. If nothing is printed, infer it: staves without lyrics are Intro, Inter or Outro; the part with several stacked lyric lines is usually V; the refrain is C. The first system that has lyrics must have a section.\n"+
+          "- lyricLines: how many lyric lines are stacked under this segment (0 if instrumental).\n"+
+          "- measures: one string per bar of this segment, holding the chord symbols printed in that bar separated by single spaces, with ASCII # and b (F#m7, Bb, E/G#). Use \"-\" for a bar with no chord symbol. Ignore coloured highlights, stickers and handwriting.\n"+
+          "- lyrics: one string per stacked lyric line, only the words under this segment, syllables joined with natural Korean word spacing, no hyphens, dashes or verse numbers.\n"+
+          "- bpm: the tempo if printed (for example a quarter note = 90, or BPM90), else null.\n"+
+          "- key: the major key of the key signature, such as E or Bb. For a minor song give the relative major.\n"+
+          "- title: the song title as printed.";
+        abortCtl=new AbortController();
+        return eng.json(prompt,blobs,abortCtl.signal);
+      });
+    }
+  }).then(function(out){
+    if(docs.indexOf(d)<0)return "";
+    var msg=withDoc(d,function(){return applyAnalysis(out);});
+    d.analyzed=true;return msg;
+  });
+}
+function analysisError(e){
+  var c=e&&e.code;
+  if(c==="no_key"||c==="bad_key")showKeyBox(true);
+  return c==="cancelled"?"분석을 멈췄습니다.":
+    c==="no_key"?"분석 키를 먼저 넣으세요. 키가 없으면 1번에서 구간을 직접 붙이면 됩니다.":
+    c==="bad_key"?"분석 키가 맞지 않거나 막혔습니다. 키를 다시 넣으세요.":
+    c==="no_credit"?"이 키에 남은 금액이 없습니다. 키를 준 사람에게 알려 주세요.":
+    c==="bad_model"?"분석에 쓰는 모델 이름이 바뀐 것 같습니다. 만든 사람에게 알려 주세요.":
+    c==="network"?"Anthropic에 닿지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.":
+    c==="none"||c==="images_unavailable"||c==="not_granted"||c==="sampling_disabled"||c==="not_declared"||c==="capability_disabled"||c==="capability_removed"?"이 화면에서는 분석을 쓸 수 없습니다. 1번에서 구간을 직접 붙이면 됩니다.":
+    c==="rate_limited"?"지금은 요청이 많습니다. 잠시 뒤에 다시 눌러 주세요.":
+    c==="invalid_json"||(e&&e.message==="shape")?"읽은 결과가 깨졌습니다. 다시 눌러 보고, 계속 안 되면 구간을 직접 붙이세요.":
+    c==="refused"||c==="image_rejected"?"이 이미지는 읽지 못했습니다. 구간을 직접 붙이세요.":
+    "분석이 중간에 끊겼습니다. 다시 눌러 주세요.";
+}
+/* 한 번 누르면 고른 곡들을 한 곡씩 차례로 읽는다. 하나가 실패하면 거기서 멈춘다 */
+function runAnalysis(list){
+  var st=$("anStatus"),i=0,done=0,last="";
+  $("analyze").disabled=$("analyzeAll").disabled=true;$("stopAn").hidden=false;stopAll=false;
+  function next(){
+    if(i>=list.length||stopAll)return Promise.resolve();
+    var d=list[i++];
+    st.textContent=(list.length>1?(i+"/"+list.length+"번째 곡. "):"")+"악보를 읽는 중입니다. 1~2분 걸릴 수 있습니다.";
+    return analyzeDoc(d).then(function(msg){done++;last=msg;syncInputs();refreshSongs();refreshAll(true);return next();});
+  }
+  next().then(function(){
+    st.textContent=list.length>1?(done+"곡을 분석했습니다. 곡마다 구간 내용을 펼쳐 코드, 가사, 절 수를 확인하세요."):last;
+    if(done)$("secsBox").open=true;
+  },function(e){
+    st.textContent=(list.length>1&&done?(done+"곡까지 분석했습니다. "):"")+analysisError(e);
+  }).then(function(){$("analyze").disabled=$("analyzeAll").disabled=false;$("stopAn").hidden=true;abortCtl=null;});
+}
+$("analyze").addEventListener("click",function(){
+  if(!docs[cur]||docs[cur].example){$("anStatus").textContent="악보를 먼저 불러오세요. 예시 악보는 분석하지 않습니다.";return;}
+  runAnalysis([docs[cur]]);
+});
+$("analyzeAll").addEventListener("click",function(){
+  var list=docs.filter(function(d){return !d.analyzed&&!d.example;});
+  if(!list.length){$("anStatus").textContent="모든 곡을 이미 분석했습니다. 다시 읽으려면 곡을 고르고 이 곡 분석을 누르세요.";return;}
+  runAnalysis(list);
+});
+$("stopAn").addEventListener("click",function(){stopAll=true;if(abortCtl)abortCtl.abort();});
+
+/* ---------- 조옮김 ---------- */
+function noteIdx(n){var i=SH.indexOf(n);return i>=0?i:FL.indexOf(n);}
+function trNote(n,semi,flat){var i=noteIdx(n);if(i<0)return n;i=(i+semi+120)%12;return flat?FL[i]:SH[i];}
+function trChord(c,semi,flat){
+  var m=/^([A-G][#b]?)([^\/\s]*)(?:\/([A-G][#b]?))?$/.exec(c);if(!m)return c;
+  return trNote(m[1],semi,flat)+m[2]+(m[3]?"/"+trNote(m[3],semi,flat):"");
+}
+function trLine(line,semi,flat){
+  if(!semi)return line;
+  return line.split(/(\s+|\|)/).map(function(t){return /^[A-G]/.test(t)?trChord(t,semi,flat):t;}).join("");
+}
+function shift(){
+  var to=S.toKey||"",from=S.key;
+  if(!to||!from||to===from)return {semi:0,flat:false,key:from||""};
+  return {semi:(noteIdx(to)-noteIdx(from)+12)%12,flat:["F","Bb","Eb","Ab","Db"].indexOf(to)>=0,key:to};
+}
+
+/* ---------- 리드시트 ---------- */
+function secFor(e){
+  if(e.custom)return null;
+  if(S.secs[e.key])return S.secs[e.key];
+  var k=kindOf(e.key),found=null;
+  Object.keys(S.secs).forEach(function(x){if(!found&&kindOf(x)===k)found=S.secs[x];});
+  return found;
+}
+function buildLead(paged){
+  var PW=1240,PH=paged?1754:1e9,M=90,rows=[],sf=shift(),tmp=document.createElement("canvas").getContext("2d");
+  function fit(g,text,font,size,maxW){g.font=font.replace("%",Math.round(size));var w=g.measureText(text).width;if(w>maxW){size=size*maxW/w;g.font=font.replace("%",Math.round(size));}}
+  rows.push({h:92,draw:function(g,y){g.fillStyle="#111";g.textAlign="center";g.textBaseline="alphabetic";fit(g,S.title||"제목 없음",'%px "Black Han Sans", '+BODY,58,PW-2*M);g.fillText(S.title||"제목 없음",PW/2,y+66);}});
+  var meta=[];
+  if(sf.key)meta.push("Key "+sf.key+(sf.semi?" (원키 "+S.key+")":""));
+  if(S.bpm)meta.push("BPM "+S.bpm);
+  rows.push({h:58,draw:function(g,y){g.fillStyle="#444";g.textAlign="center";g.textBaseline="alphabetic";g.font="500 28px "+BODY;g.fillText(meta.join("   ·   "),PW/2,y+34);}});
+  var tokens=formTokens();
+  if(tokens.length){
+    var L=layoutForm(tmp,tokens,44,PW-2*M);
+    rows.push({h:L.h+34,draw:function(g,y){drawFormAt(g,PW/2,y,44,PW-2*M,tokens,false);}});
+  }
+  S.form.forEach(function(e,bi){
+    var sc=secFor(e),col=C[kindColor(e.key)],name=tokenName(e),cue=e.cues.join(", "),start=rows.length;
+    rows.push({h:70,keep:true,draw:function(g,y){
+      g.textAlign="left";g.textBaseline="alphabetic";g.fillStyle=col;g.font=fnt(42);g.fillText(name,M,y+52);
+      if(cue){var w=g.measureText(name).width;drawCue(g,M+w+22+cueWidth(g,24,cue)/2,y+52,24,cue,col);}
+    }});
+    var lines=sc&&sc.chords?sc.chords.split("\n").filter(function(x){return x.trim();}):[];
+    var ly=sc&&sc.lyrics&&sc.lyrics.length?(sc.lyrics[(e.verse||1)-1]||sc.lyrics[0]):[];
+    if(!lines.length){
+      var msg=e.custom?"":(isInst(e.key)?((e.bars||(sc&&sc.bars)||"?")+"마디"):"코드 없음: 구간 내용에 코드와 가사를 적으세요");
+      if(msg)rows.push({h:46,draw:function(g,y){g.textAlign="left";g.textBaseline="alphabetic";g.fillStyle="#8a93a3";g.font="400 26px "+BODY;g.fillText(msg,M+8,y+30);}});
+    }
+    lines.forEach(function(line,i){
+      var text=trLine(line,sf.semi,sf.flat).replace(/\s*\|\s*/g,"   |   ");
+      rows.push({h:50,keep:!!(ly[i]),draw:function(g,y){g.textAlign="left";g.textBaseline="alphabetic";g.fillStyle="#111";fit(g,text,"600 %px "+BODY,34,PW-2*M-8);g.fillText(text,M+8,y+36);}});
+      if(ly[i])rows.push({h:52,draw:function(g,y){g.textAlign="left";g.textBaseline="alphabetic";g.fillStyle="#333";fit(g,ly[i],"400 %px "+BODY,31,PW-2*M-8);g.fillText(ly[i],M+8,y+30);}});
+    });
+    rows.push({h:22,draw:function(){}});
+    var bh=0;for(var q=start;q<rows.length;q++)bh+=rows[q].h;
+    rows[start].blockH=bh;
+  });
+  if(!S.form.length)rows.push({h:60,draw:function(g,y){g.textAlign="center";g.textBaseline="alphabetic";g.fillStyle="#8a93a3";g.font="400 28px "+BODY;g.fillText("2번에서 송폼을 넣으면 여기에 순서대로 펼쳐집니다",PW/2,y+36);}});
+  var pages=[[]],y=M;
+  rows.forEach(function(r,i){
+    var need=r.h+(r.keep&&rows[i+1]?rows[i+1].h:0);
+    if(r.blockH&&r.blockH<=PH-2*M)need=r.blockH-22;
+    if(y+need>PH-M&&pages[pages.length-1].length){pages.push([]);y=M;}
+    r.y=y;pages[pages.length-1].push(r);y+=r.h;
+  });
+  return pages.map(function(pg){
+    var last=pg[pg.length-1],ph=paged?PH:(last?last.y+last.h+M:400);
+    var c=document.createElement("canvas");c.width=PW;c.height=ph;var g=c.getContext("2d");
+    g.fillStyle="#fff";g.fillRect(0,0,PW,ph);pg.forEach(function(r){r.draw(g,r.y);});return c;
+  });
+}
+function stackPages(pages,gap){
+  var c=document.createElement("canvas");c.width=pages[0].width;c.height=pages.length*pages[0].height+(pages.length-1)*gap;
+  var g=c.getContext("2d");g.fillStyle="#9aa3b2";g.fillRect(0,0,c.width,c.height);
+  pages.forEach(function(p,i){g.drawImage(p,0,i*(p.height+gap));});return c;
+}
+function drawLeadPreview(){
+  leadPages=buildLead(false);var s=stackPages(leadPages,24);
+  leadCv.width=s.width;leadCv.height=s.height;leadCv.getContext("2d").drawImage(s,0,0);
+}
+
+/* ---------- 내보내기 ---------- */
+Array.prototype.forEach.call(document.querySelectorAll("[data-kind]"),function(b){
+  b.addEventListener("click",function(){
+    exportKind=b.dataset.kind;press(document.querySelectorAll("[data-kind]"),function(x){return x===b;});
+    $("toKeyBox").hidden=exportKind!=="lead";setStep(6);
+    if(exportKind==="lead"&&!S.key)setTip("원키를 고르면 리드시트를 다른 키로 바꿀 수 있습니다.");
+  });
+});
+function fileName(ext){
+  var kind=exportKind==="lead"?"리드시트":"콘티";
+  if(scope==="all"){
+    var n=new Date(),z=function(x){return (x<10?"0":"")+x;};
+    return kind+" "+n.getFullYear()+"-"+z(n.getMonth()+1)+"-"+z(n.getDate())+"."+ext;
+  }
+  var t=(S.title||"콘티악보").replace(/[^\p{L}\p{N} ._-]/gu,"").trim()||"콘티악보";
+  return t+" "+kind+"."+ext;
+}
+function pagesForExport(paged){
+  if(exportKind==="lead")return buildLead(paged);
+  var c=document.createElement("canvas");c.width=W;c.height=S.pad+imgH;draw(c.getContext("2d"),true);return [c];
+}
+function nativeSave(blob,name){
+  var u=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(u);},5000);setTip("저장했습니다: "+name);
+}
+function deliver(blob,name,canShow){
+  if(STANDALONE){nativeSave(blob,name);return;}
+  function fallback(){
+    if(!canShow){setTip("이 화면에서는 PDF 저장이 안 됩니다. JPG로 저장해 주세요.");return;}
+    $("resultImg").src=URL.createObjectURL(blob);$("result").hidden=false;
+  }
+  cap("downloads").then(function(dl){
+    if(!dl){fallback();return;}
+    dl.save({filename:name,data:blob}).then(function(){setTip("저장했습니다: "+name);},function(err){
+      var c=err&&err.code;
+      if(c==="declined")setTip("저장을 취소했습니다.");
+      else if(c==="rate_limited")setTip("잠시 뒤에 다시 눌러 주세요.");
+      else fallback();
+    });
+  });
+}
+$("saveJpg").addEventListener("click",function(){
+  var pages=pagesForExport(false),c=pages.length>1?stackPages(pages,0):pages[0];
+  toBlob(c,"image/jpeg",0.92).then(function(blob){
+    if(!blob){setTip("이미지를 만들지 못했습니다. 다시 눌러 주세요.");return;}
+    deliver(blob,fileName("jpg"),true);
+  });
+});
+$("savePdf").addEventListener("click",function(){
+  if(!window.jspdf||!window.jspdf.jsPDF){setTip("PDF 도구를 불러오지 못했습니다. JPG로 저장해 주세요.");return;}
+  var pages=[],pdf=null;
+  if(scope==="all")docs.forEach(function(d){withDoc(d,function(){pagesForExport(true).forEach(function(c){pages.push(c);});});});
+  else pages=pagesForExport(true);
+  pages.forEach(function(c,i){
+    var w=595,h=Math.round(595*c.height/c.width),o=h>=w?"p":"l";
+    if(!pdf)pdf=new window.jspdf.jsPDF({unit:"pt",format:[w,h],orientation:o,compress:true});else pdf.addPage([w,h],o);
+    pdf.addImage(c.toDataURL("image/jpeg",0.92),"JPEG",0,0,w,h);
+  });
+  deliver(pdf.output("blob"),fileName("pdf"),false);
+});
+$("resultClose").addEventListener("click",function(){
+  $("result").hidden=true;var u=$("resultImg").src;$("resultImg").removeAttribute("src");if(u)URL.revokeObjectURL(u);
+});
+
+loadExample();syncInputs();refreshSongs();setStep(1);refreshAll(true);ensureFonts("예시 악보 물고 마디 반복");
+})();
+</script>
+</body>
+</html>
